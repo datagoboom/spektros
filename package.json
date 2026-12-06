@@ -11,6 +11,8 @@
     "start": "electron-vite preview",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "build:mcp": "esbuild src/mcp/server.js --bundle --platform=node --format=esm --packages=external --outfile=out/mcp/server.mjs",
+    "mcp": "node out/mcp/server.mjs",
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
@@ -23,6 +25,7 @@
     "@electron/asar": "^3.4.1",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@mui/icons-material": "^7.1.0",
     "@mui/material": "^7.1.0",
     "@mui/x-tree-view": "^8.4.0",
@@ -33,7 +36,8 @@
     "react-highlight-words": "^0.21.0",
     "react-resizable-panels": "^3.0.2",
     "react-router-dom": "^7.6.0",
-    "uuid": "^11.1.0"
+    "uuid": "^11.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config": "^2.0.0",
