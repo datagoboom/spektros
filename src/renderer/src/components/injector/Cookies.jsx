@@ -1,9 +1,9 @@
-import React, { useEffect } from 'react';
-import { 
-  Box, 
-  Typography, 
-  IconButton, 
-  Switch, 
+import React, { useEffect } from 'react'
+import {
+  Box,
+  Typography,
+  IconButton,
+  Switch,
   FormControlLabel,
   TextField,
   CircularProgress,
@@ -18,8 +18,8 @@ import {
   Button,
   Snackbar,
   Alert
-} from '@mui/material';
-import { 
+} from '@mui/material'
+import {
   Refresh as RefreshIcon,
   Lock as LockIcon,
   Http as HttpIcon,
@@ -29,41 +29,47 @@ import {
   ExpandLess as ExpandLessIcon,
   Save as SaveIcon,
   Cookie as CookieIcon
-} from '@mui/icons-material';
-import { useTheme } from '../../theme';
-import { useInjector } from '../../contexts/InjectorContext';
+} from '@mui/icons-material'
+import { useTheme } from '../../theme'
+import { useInjector } from '../../contexts/InjectorContext'
 
 export default function Cookies({ appConfig }) {
-  const theme = useTheme();
-  const { selectedApp } = useInjector();
-  
+  const theme = useTheme()
+  const { selectedApp } = useInjector()
+
   const {
-    cookiesData, setCookiesData,
-    cookiesError, setCookiesError,
-    cookiesIsLoading, setCookiesIsLoading,
-    cookiesIsPolling, setCookiesIsPolling,
-    cookiesPollInterval, setCookiesPollInterval,
-    cookiesExpandedRow, setCookiesExpandedRow,
-    cookiesEditValue, setCookiesEditValue,
-    cookiesIsSaving, setCookiesIsSaving,
-    cookiesSaveStatus, setCookiesSaveStatus
-  } = useInjector();
+    cookiesData,
+    setCookiesData,
+    cookiesError,
+    setCookiesError,
+    cookiesIsLoading,
+    setCookiesIsLoading,
+    cookiesIsPolling,
+    setCookiesIsPolling,
+    cookiesPollInterval,
+    setCookiesPollInterval,
+    cookiesExpandedRow,
+    setCookiesExpandedRow,
+    cookiesEditValue,
+    setCookiesEditValue,
+    cookiesIsSaving,
+    setCookiesIsSaving,
+    cookiesSaveStatus,
+    setCookiesSaveStatus
+  } = useInjector()
 
-  
-  const config = appConfig || selectedApp;
+  const config = appConfig || selectedApp
 
-  
   const fetchCookies = async () => {
     if (!config || !config.ip || !config.port) {
-      setCookiesError('Selected app is missing IP or port information.');
-      return;
+      setCookiesError('Selected app is missing IP or port information.')
+      return
     }
-    
-    setCookiesIsLoading(true);
-    setCookiesError(null);
-    
+
+    setCookiesIsLoading(true)
+    setCookiesError(null)
+
     try {
-      
       const code = `
         const cookieData = {
           source: 'main-process',
@@ -95,15 +101,16 @@ export default function Cookies({ appConfig }) {
         }
         
         return cookieData;
-      `;
-      const encodedData = btoa(code);
+      `
+      const encodedData = btoa(code)
 
       const response = await fetch(`http://${config.ip}:${config.port}/console`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'Origin': `http://${config.ip}:${config.port}`
+          Accept: 'application/json',
+          'x-spektros-token': config.token || '',
+          Origin: `http://${config.ip}:${config.port}`
         },
         body: JSON.stringify({
           data: encodedData,
@@ -111,92 +118,91 @@ export default function Cookies({ appConfig }) {
         }),
         mode: 'cors',
         credentials: 'omit'
-      });
+      })
 
-      const result = await response.json();
-      
+      const result = await response.json()
+
       if (!result.jobId) {
-        throw new Error('No job ID received');
+        throw new Error('No job ID received')
       }
 
-      
-      const maxAttempts = 5;
+      const maxAttempts = 5
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        const resultResponse = await fetch(`http://${config.ip}:${config.port}/result/${result.jobId}`);
-        const resultData = await resultResponse.json();
+        const resultResponse = await fetch(
+          `http://${config.ip}:${config.port}/result/${result.jobId}`,
+          { headers: { 'x-spektros-token': config.token || '' } }
+        )
+        const resultData = await resultResponse.json()
 
         if (resultData.error) {
-          throw new Error(resultData.error);
+          throw new Error(resultData.error)
         }
 
         if (resultData.status === 'completed') {
-          setCookiesData(resultData.result);
-          break;
+          setCookiesData(resultData.result)
+          break
         }
 
         if (attempt < maxAttempts - 1) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
+          await new Promise((resolve) => setTimeout(resolve, 1000))
         }
       }
     } catch (err) {
-      setCookiesError(err.message);
+      setCookiesError(err.message)
     } finally {
-      setCookiesIsLoading(false);
+      setCookiesIsLoading(false)
     }
-  };
+  }
 
   useEffect(() => {
-    let intervalId;
-    
+    let intervalId
+
     if (cookiesIsPolling && config && config.ip && config.port) {
-      fetchCookies();
-      intervalId = setInterval(fetchCookies, cookiesPollInterval * 1000);
+      fetchCookies()
+      intervalId = setInterval(fetchCookies, cookiesPollInterval * 1000)
     }
-    
+
     return () => {
       if (intervalId) {
-        clearInterval(intervalId);
+        clearInterval(intervalId)
       }
-    };
-  }, [cookiesIsPolling, cookiesPollInterval, config]);
-
-  
-  useEffect(() => {
-    
-    if (!cookiesIsPolling) {
-      setCookiesData(null);
-      setCookiesError(null);
     }
-  }, [cookiesIsPolling]);
+  }, [cookiesIsPolling, cookiesPollInterval, config])
 
-  
+  useEffect(() => {
+    if (!cookiesIsPolling) {
+      setCookiesData(null)
+      setCookiesError(null)
+    }
+  }, [cookiesIsPolling])
+
   useEffect(() => {
     if (cookiesExpandedRow !== null && cookiesData && cookiesData.cookies[cookiesExpandedRow]) {
-      setCookiesEditValue(cookiesData.cookies[cookiesExpandedRow].value);
+      setCookiesEditValue(cookiesData.cookies[cookiesExpandedRow].value)
     } else {
-      setCookiesEditValue('');
+      setCookiesEditValue('')
     }
-  }, [cookiesExpandedRow, cookiesData, setCookiesEditValue]);
+  }, [cookiesExpandedRow, cookiesData, setCookiesEditValue])
 
-  
   const getCookieUrl = (cookie) => {
-    const protocol = cookie.secure ? 'https://' : 'http://';
-    const domain = (cookie.domain || '').replace(/^\./, '');
-    const path = cookie.path || '/';
-    return `${protocol}${domain}${path}`;
-  };
+    const protocol = cookie.secure ? 'https://' : 'http://'
+    const domain = (cookie.domain || '').replace(/^\./, '')
+    const path = cookie.path || '/'
+    return `${protocol}${domain}${path}`
+  }
 
-  
   const handleSave = async (cookie, newValue) => {
     if (!config || !config.ip || !config.port) {
-      setCookiesSaveStatus({ type: 'error', message: 'Selected app is missing IP or port information.' });
-      return;
+      setCookiesSaveStatus({
+        type: 'error',
+        message: 'Selected app is missing IP or port information.'
+      })
+      return
     }
 
-    setCookiesIsSaving(true);
-    setCookiesSaveStatus(null);
+    setCookiesIsSaving(true)
+    setCookiesSaveStatus(null)
     try {
-      
       const updatePayload = `
         async function(cookie) {
           try {
@@ -207,18 +213,19 @@ export default function Cookies({ appConfig }) {
             return { success: false, error: err.message };
           }
         }
-      `;
-      
-      const cookieToSet = { ...cookie, value: newValue, url: getCookieUrl(cookie) };
-      
-      const code = `(${updatePayload})(${JSON.stringify(cookieToSet)})`;
-      const encodedData = window.btoa(unescape(encodeURIComponent(code)));
+      `
+
+      const cookieToSet = { ...cookie, value: newValue, url: getCookieUrl(cookie) }
+
+      const code = `(${updatePayload})(${JSON.stringify(cookieToSet)})`
+      const encodedData = window.btoa(unescape(encodeURIComponent(code)))
       const response = await fetch(`http://${config.ip}:${config.port}/console`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'Origin': `http://${config.ip}:${config.port}`
+          Accept: 'application/json',
+          'x-spektros-token': config.token || '',
+          Origin: `http://${config.ip}:${config.port}`
         },
         body: JSON.stringify({
           data: encodedData,
@@ -226,50 +233,57 @@ export default function Cookies({ appConfig }) {
         }),
         mode: 'cors',
         credentials: 'omit'
-      });
-      const result = await response.json();
-      if (!result.jobId) throw new Error('No job ID received');
-      
-      const maxAttempts = 5;
-      let resultData = null;
+      })
+      const result = await response.json()
+      if (!result.jobId) throw new Error('No job ID received')
+
+      const maxAttempts = 5
+      let resultData = null
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        const resultResponse = await fetch(`http://${config.ip}:${config.port}/result/${result.jobId}`);
-        resultData = await resultResponse.json();
-        if (resultData.status === 'completed') break;
+        const resultResponse = await fetch(
+          `http://${config.ip}:${config.port}/result/${result.jobId}`,
+          { headers: { 'x-spektros-token': config.token || '' } }
+        )
+        resultData = await resultResponse.json()
+        if (resultData.status === 'completed') break
         if (attempt < maxAttempts - 1) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
+          await new Promise((resolve) => setTimeout(resolve, 1000))
         }
       }
       if (resultData && resultData.error) {
-        setCookiesSaveStatus({ type: 'error', message: resultData.error });
+        setCookiesSaveStatus({ type: 'error', message: resultData.error })
       } else if (resultData && resultData.status === 'completed') {
-        setCookiesSaveStatus({ type: 'success', message: 'Cookie updated successfully!' });
+        setCookiesSaveStatus({ type: 'success', message: 'Cookie updated successfully!' })
       } else {
-        setCookiesSaveStatus({ type: 'error', message: 'Failed to update cookie.' });
+        setCookiesSaveStatus({ type: 'error', message: 'Failed to update cookie.' })
       }
     } catch (err) {
-      setCookiesSaveStatus({ type: 'error', message: err.message });
+      setCookiesSaveStatus({ type: 'error', message: err.message })
     } finally {
-      setCookiesIsSaving(false);
+      setCookiesIsSaving(false)
     }
-  };
+  }
 
   return (
-    <Box sx={{ 
-      p: 2, 
-      backgroundColor: theme.palette.background.paper,
-      borderRadius: 1,
-      height: '100%',
-      display: 'flex',
-      flexDirection: 'column',
-      minHeight: 0
-    }}>
-      <Box sx={{ 
-        display: 'flex', 
-        alignItems: 'center', 
-        justifyContent: 'space-between',
-        mb: 2 
-      }}>
+    <Box
+      sx={{
+        p: 2,
+        backgroundColor: theme.palette.background.paper,
+        borderRadius: 1,
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0
+      }}
+    >
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          mb: 2
+        }}
+      >
         <Typography variant="subtitle2">Cookies</Typography>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <FormControlLabel
@@ -292,8 +306,8 @@ export default function Cookies({ appConfig }) {
               endAdornment: <Typography variant="caption">s</Typography>
             }}
           />
-          <IconButton 
-            size="small" 
+          <IconButton
+            size="small"
             onClick={fetchCookies}
             disabled={cookiesIsLoading || !config || !config.ip || !config.port}
           >
@@ -302,28 +316,32 @@ export default function Cookies({ appConfig }) {
         </Box>
       </Box>
 
-      <Box sx={{ 
-        flexGrow: 1,
-        minHeight: 0,
-        height: 0,
-        overflowY: 'auto',
-        fontFamily: 'monospace',
-        fontSize: '0.875rem'
-      }}>
+      <Box
+        sx={{
+          flexGrow: 1,
+          minHeight: 0,
+          height: 0,
+          overflowY: 'auto',
+          fontFamily: 'monospace',
+          fontSize: '0.875rem'
+        }}
+      >
         {!config ? (
-          <Box sx={{ 
-            display: 'flex', 
-            flexDirection: 'column', 
-            alignItems: 'center', 
-            justifyContent: 'center',
-            height: '100%',
-            gap: 2
-          }}>
-            <CookieIcon 
-              sx={{ 
+          <Box
+            sx={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              height: '100%',
+              gap: 2
+            }}
+          >
+            <CookieIcon
+              sx={{
                 fontSize: 64,
-                color: theme.palette.color.orange,
-              }} 
+                color: theme.palette.color.orange
+              }}
             />
             <Typography variant="h6" color={theme.palette.text.secondary}>
               No App Selected
@@ -332,19 +350,32 @@ export default function Cookies({ appConfig }) {
               Select a hooked app to view cookies
             </Typography>
           </Box>
-        ) : (!config.port || !config.ip) ? (
+        ) : !config.port || !config.ip ? (
           <Typography color="error">Selected app is missing IP or port information.</Typography>
         ) : cookiesError ? (
           <Typography color="error">{cookiesError}</Typography>
         ) : cookiesData ? (
           <Box>
-            <Typography variant="caption" color={theme.palette.text.secondary} sx={{ display: 'block', mb: 1}}>
-              Source: {cookiesData.source} | Timestamp: {new Date(cookiesData.timestamp).toLocaleString()}
+            <Typography
+              variant="caption"
+              color={theme.palette.text.secondary}
+              sx={{ display: 'block', mb: 1 }}
+            >
+              Source: {cookiesData.source} | Timestamp:{' '}
+              {new Date(cookiesData.timestamp).toLocaleString()}
             </Typography>
             {cookiesData.error ? (
               <Typography color="error">{cookiesData.error}</Typography>
             ) : cookiesData.cookies.length > 0 ? (
-              <TableContainer component={Paper} sx={{ backgroundColor: theme.palette.background.nav, height: '100%', overflowY: 'auto', mb: 5 }}>
+              <TableContainer
+                component={Paper}
+                sx={{
+                  backgroundColor: theme.palette.background.nav,
+                  height: '100%',
+                  overflowY: 'auto',
+                  mb: 5
+                }}
+              >
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow>
@@ -362,15 +393,31 @@ export default function Cookies({ appConfig }) {
                         key={index}
                         hover
                         sx={{ cursor: 'pointer' }}
-                        onClick={() => setCookiesExpandedRow(cookiesExpandedRow === index ? null : index)}
+                        onClick={() =>
+                          setCookiesExpandedRow(cookiesExpandedRow === index ? null : index)
+                        }
                       >
                         <TableCell sx={{ width: 32 }}>
-                          {cookiesExpandedRow === index ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
+                          {cookiesExpandedRow === index ? (
+                            <ExpandLessIcon fontSize="small" />
+                          ) : (
+                            <ExpandMoreIcon fontSize="small" />
+                          )}
                         </TableCell>
-                        <TableCell sx={{ color: theme.palette.text.primary }}>{cookie.name}</TableCell>
-                        <TableCell sx={{ color: theme.palette.text.primary }}>{cookie.value.length > 24 ? `${cookie.value.substring(0, 24)}...` : cookie.value}</TableCell>
-                        <TableCell sx={{ color: theme.palette.text.primary }}>{cookie.domain}</TableCell>
-                        <TableCell sx={{ color: theme.palette.text.primary }}>{cookie.path}</TableCell>
+                        <TableCell sx={{ color: theme.palette.text.primary }}>
+                          {cookie.name}
+                        </TableCell>
+                        <TableCell sx={{ color: theme.palette.text.primary }}>
+                          {cookie.value.length > 24
+                            ? `${cookie.value.substring(0, 24)}...`
+                            : cookie.value}
+                        </TableCell>
+                        <TableCell sx={{ color: theme.palette.text.primary }}>
+                          {cookie.domain}
+                        </TableCell>
+                        <TableCell sx={{ color: theme.palette.text.primary }}>
+                          {cookie.path}
+                        </TableCell>
                         <TableCell>
                           <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
                             {cookie.secure && (
@@ -408,22 +455,35 @@ export default function Cookies({ appConfig }) {
                                 color="secondary"
                                 variant="outlined"
                               />
-                            ) : cookie.expirationDate && (
-                              <Chip
-                                icon={<TimerIcon />}
-                                label={`Expires: ${new Date(cookie.expirationDate).toLocaleString()}`}
-                                size="small"
-                                color="default"
-                                variant="outlined"
-                              />
+                            ) : (
+                              cookie.expirationDate && (
+                                <Chip
+                                  icon={<TimerIcon />}
+                                  label={`Expires: ${new Date(cookie.expirationDate).toLocaleString()}`}
+                                  size="small"
+                                  color="default"
+                                  variant="outlined"
+                                />
+                              )
                             )}
                           </Box>
                         </TableCell>
                       </TableRow>,
                       cookiesExpandedRow === index && (
                         <TableRow key={index + '-expanded'}>
-                          <TableCell colSpan={6} sx={{ backgroundColor: theme.palette.background.terminal, p: 2 }}>
-                            <Box sx={{ fontSize: '0.85em', color: '#d4d4d4', whiteSpace: 'pre-wrap', wordBreak: 'break-all', mb: 2 }}>
+                          <TableCell
+                            colSpan={6}
+                            sx={{ backgroundColor: theme.palette.background.terminal, p: 2 }}
+                          >
+                            <Box
+                              sx={{
+                                fontSize: '0.85em',
+                                color: '#d4d4d4',
+                                whiteSpace: 'pre-wrap',
+                                wordBreak: 'break-all',
+                                mb: 2
+                              }}
+                            >
                               {JSON.stringify(cookie, null, 2)}
                             </Box>
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -431,9 +491,13 @@ export default function Cookies({ appConfig }) {
                                 label="Value"
                                 size="small"
                                 value={cookiesEditValue}
-                                onChange={e => setCookiesEditValue(e.target.value)}
+                                onChange={(e) => setCookiesEditValue(e.target.value)}
                                 fullWidth
-                                sx={{ minWidth: 200, backgroundColor: theme.palette.background.nav, input: { color: '#d4d4d4' } }}
+                                sx={{
+                                  minWidth: 200,
+                                  backgroundColor: theme.palette.background.nav,
+                                  input: { color: '#d4d4d4' }
+                                }}
                                 InputProps={{
                                   readOnly: cookiesIsSaving
                                 }}
@@ -451,7 +515,9 @@ export default function Cookies({ appConfig }) {
                               {cookiesIsSaving && <CircularProgress size={20} />}
                             </Box>
                             {cookiesSaveStatus && (
-                              <Alert severity={cookiesSaveStatus.type} sx={{ mt: 1 }}>{cookiesSaveStatus.message}</Alert>
+                              <Alert severity={cookiesSaveStatus.type} sx={{ mt: 1 }}>
+                                {cookiesSaveStatus.message}
+                              </Alert>
                             )}
                           </TableCell>
                         </TableRow>
@@ -465,19 +531,21 @@ export default function Cookies({ appConfig }) {
             )}
           </Box>
         ) : (
-          <Box sx={{ 
-            display: 'flex', 
-            flexDirection: 'column', 
-            alignItems: 'center', 
-            justifyContent: 'center',
-            height: '100%',
-            gap: 2
-          }}>
-            <CookieIcon 
-              sx={{ 
+          <Box
+            sx={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              height: '100%',
+              gap: 2
+            }}
+          >
+            <CookieIcon
+              sx={{
                 fontSize: 64,
-                color: theme.palette.color.orange,
-              }} 
+                color: theme.palette.color.orange
+              }}
             />
             <Typography variant="h6" color={theme.palette.text.secondary}>
               No Cookies :(
@@ -501,5 +569,5 @@ export default function Cookies({ appConfig }) {
         )}
       </Snackbar>
     </Box>
-  );
+  )
 }

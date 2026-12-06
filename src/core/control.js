@@ -1,0 +1,93 @@
+// Client for the hook's in-target control server. This is the single correct
+// implementation of the hook HTTP contract (GET /info, POST /console,
+// GET /result/:jobId), authenticated with the per-app control token. The GUI
+// renderer, the MCP server and the CLI all drive targets through this.
+//
+// A target is { ip, port, token }.
+
+const DEFAULT_TIMEOUT = 10000
+const DEFAULT_POLL_INTERVAL = 200
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function baseUrl(target) {
+  return `http://${target.ip}:${target.port}`
+}
+
+async function request(target, path, { method = 'GET', body, signal } = {}) {
+  const res = await fetch(`${baseUrl(target)}${path}`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-spektros-token': target.token || ''
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    signal
+  })
+
+  const text = await res.text()
+  let parsed
+  try {
+    parsed = text ? JSON.parse(text) : null
+  } catch {
+    parsed = text
+  }
+
+  if (!res.ok) {
+    const message = parsed && parsed.error ? parsed.error : `HTTP ${res.status}`
+    const error = new Error(message)
+    error.status = res.status
+    error.body = parsed
+    throw error
+  }
+
+  return parsed
+}
+
+export function createControlClient() {
+  async function info(target) {
+    return request(target, '/info')
+  }
+
+  // Queue code for execution. The hook always base64-decodes the payload, so
+  // the code is always encoded here. Returns { jobId, status, process }.
+  async function exec(target, code, process = 'renderer') {
+    if (!['main', 'renderer'].includes(process)) {
+      throw new Error('process must be "main" or "renderer"')
+    }
+    const data = Buffer.from(String(code)).toString('base64')
+    return request(target, '/console', { method: 'POST', body: { data, process } })
+  }
+
+  // Fetch a job result. A pending job is returned without being consumed;
+  // terminal jobs are consumed on read.
+  async function result(target, jobId) {
+    return request(target, `/result/${jobId}`)
+  }
+
+  // Execute code and poll until the job reaches a terminal state or the
+  // timeout elapses. Returns the terminal result object.
+  async function run(target, code, process = 'renderer', options = {}) {
+    const { timeout = DEFAULT_TIMEOUT, pollInterval = DEFAULT_POLL_INTERVAL } = options
+
+    const { jobId } = await exec(target, code, process)
+    if (!jobId) {
+      throw new Error('Hook did not return a jobId')
+    }
+
+    const deadline = Date.now() + timeout
+    // Poll slightly past the job timeout so a hook-side timeout result is
+    // observed rather than reported as a client timeout.
+    while (Date.now() <= deadline + pollInterval) {
+      const job = await result(target, jobId)
+      if (job && job.status && job.status !== 'pending') {
+        return job
+      }
+      await sleep(pollInterval)
+    }
+
+    throw new Error(`Timed out waiting for job ${jobId}`)
+  }
+
+  return { info, exec, result, run }
+}

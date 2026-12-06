@@ -1,9 +1,9 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { 
-  Box, 
-  Typography, 
-  IconButton, 
-  Switch, 
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import {
+  Box,
+  Typography,
+  IconButton,
+  Switch,
   FormControlLabel,
   Table,
   TableBody,
@@ -22,8 +22,8 @@ import {
   Tabs,
   Tab,
   Collapse
-} from '@mui/material';
-import { 
+} from '@mui/material'
+import {
   PlayArrow as PlayIcon,
   Stop as StopIcon,
   Clear as ClearIcon,
@@ -34,95 +34,97 @@ import {
   Refresh as RefreshIcon,
   Settings as SettingsIcon,
   Sensors as SensorIcon
-} from '@mui/icons-material';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import ExpandLessIcon from '@mui/icons-material/ExpandLess';
-import { useTheme } from '../../theme';
-import { useInjector } from '../../contexts/InjectorContext';
-
+} from '@mui/icons-material'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
+import ExpandLessIcon from '@mui/icons-material/ExpandLess'
+import { useTheme } from '../../theme'
+import { useInjector } from '../../contexts/InjectorContext'
 
 export default function IPCMonitor({ appConfig }) {
-  const theme = useTheme();
-  
+  const theme = useTheme()
+
   const {
-    ipcIsUploaded, setIpcIsUploaded,
-    ipcIsStreaming, setIpcIsStreaming,
-    ipcTraffic, setIpcTraffic,
-    ipcError, setIpcError,
-    ipcIsUploading, setIpcIsUploading,
-    ipcExpandedRow, setIpcExpandedRow,
+    ipcIsUploaded,
+    setIpcIsUploaded,
+    ipcIsStreaming,
+    setIpcIsStreaming,
+    ipcTraffic,
+    setIpcTraffic,
+    ipcError,
+    setIpcError,
+    ipcIsUploading,
+    setIpcIsUploading,
+    ipcExpandedRow,
+    setIpcExpandedRow,
     clearIpcTraffic,
     hookedAppSettings,
     getNextIpcMonitorPort,
-    saveAppSettings,
-  } = useInjector();
+    saveAppSettings
+  } = useInjector()
 
-  
-  const app = appConfig;
+  const app = appConfig
 
   let config = appConfig
 
   if (config) {
-    let ip = config.ip;
+    let ip = config.ip
     if (!ip || ip === '::1' || ip === 'localhost') {
-      ip = '127.0.0.1';
+      ip = '127.0.0.1'
     }
-    config = { ...config, ip };
+    config = { ...config, ip }
   }
 
-  
-  
   const ipcMonitorPort = useMemo(() => {
-    const app = appConfig;
+    const app = appConfig
 
     console.log('[IPC-MONITOR] Port calculation debug:', {
       appConfig,
       app,
       uuid: app?.uuid,
       ipc_monitor_port: app?.ipc_monitor_port
-    });
-    
+    })
+
     if (!app?.uuid) {
-      console.warn('[IPC-MONITOR] No app UUID found, using fallback port 11100');
-      return null;
+      console.warn('[IPC-MONITOR] No app UUID found, using fallback port 11100')
+      return null
     }
-    
+
     if (app.ipc_monitor_port) {
-      console.log(`[IPC-MONITOR] Using direct port ${app.ipc_monitor_port} for app ${app.uuid}`);
-      return app.ipc_monitor_port;
+      console.log(`[IPC-MONITOR] Using direct port ${app.ipc_monitor_port} for app ${app.uuid}`)
+      return app.ipc_monitor_port
     }
-    
-    
-    const appSettings = hookedAppSettings[app.uuid];
+
+    const appSettings = hookedAppSettings[app.uuid]
     if (appSettings?.ipc_monitor_port) {
-      console.log(`[IPC-MONITOR] Using settings port ${appSettings.ipc_monitor_port} for app ${app.uuid}`);
-      return appSettings.ipc_monitor_port;
+      console.log(
+        `[IPC-MONITOR] Using settings port ${appSettings.ipc_monitor_port} for app ${app.uuid}`
+      )
+      return appSettings.ipc_monitor_port
     }
-    
-    console.warn(`[IPC-MONITOR] No ipc_monitor_port found for app ${app.uuid}`);
-    return null;
-  }, [appConfig, hookedAppSettings]);
-  
-  
-  const [connectionStatus, setConnectionStatus] = useState('disconnected');
-  const [messageCount, setMessageCount] = useState(0);
-  const [filterText, setFilterText] = useState('');
-  const [selectedTab, setSelectedTab] = useState(0);
-  const [autoScroll, setAutoScroll] = useState(true);
-  const [maxMessages, setMaxMessages] = useState(1000);
-  const [reconnectAttempts, setReconnectAttempts] = useState(0);
-  const [wsLatency, setWsLatency] = useState(null);
-  const [showSettings, setShowSettings] = useState(false);
-  const [hasRetried, setHasRetried] = useState(false);
 
-  const wsRef = useRef(null);
-  const reconnectTimeoutRef = useRef(null);
-  const tableContainerRef = useRef(null);
-  const lastPingRef = useRef(null);
-  const reconnectLock = useRef(false);
+    console.warn(`[IPC-MONITOR] No ipc_monitor_port found for app ${app.uuid}`)
+    return null
+  }, [appConfig, hookedAppSettings])
 
-  
-  const getPayloadCode = useCallback((port) => `
+  const [connectionStatus, setConnectionStatus] = useState('disconnected')
+  const [messageCount, setMessageCount] = useState(0)
+  const [filterText, setFilterText] = useState('')
+  const [selectedTab, setSelectedTab] = useState(0)
+  const [autoScroll, setAutoScroll] = useState(true)
+  const [maxMessages, setMaxMessages] = useState(1000)
+  const [reconnectAttempts, setReconnectAttempts] = useState(0)
+  const [wsLatency, setWsLatency] = useState(null)
+  const [showSettings, setShowSettings] = useState(false)
+  const [hasRetried, setHasRetried] = useState(false)
+
+  const wsRef = useRef(null)
+  const reconnectTimeoutRef = useRef(null)
+  const tableContainerRef = useRef(null)
+  const lastPingRef = useRef(null)
+  const reconnectLock = useRef(false)
+
+  const getPayloadCode = useCallback(
+    (port) => `
     (function() {
       'use strict';
       
@@ -655,154 +657,148 @@ export default function IPCMonitor({ appConfig }) {
       console.log('[IPC-MONITOR] Auto-start result:', result);
       
     })();
-  `, []);
+  `,
+    []
+  )
 
-  
-  
-  
-  
   const connectWebSocket = useCallback(() => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      return;
+      return
     }
-  
-    const app = appConfig;
-    
-    
-    let portToUse = 10012; 
-    
+
+    const app = appConfig
+
+    let portToUse = 10012
+
     if (app?.ipc_monitor_port) {
-      portToUse = app.ipc_monitor_port;
+      portToUse = app.ipc_monitor_port
     } else if (app?.uuid && hookedAppSettings[app.uuid]?.ipc_monitor_port) {
-      portToUse = hookedAppSettings[app.uuid].ipc_monitor_port;
+      portToUse = hookedAppSettings[app.uuid].ipc_monitor_port
     }
-    
+
     console.log(`[IPC-MONITOR] connectWebSocket called with:`, {
       app,
       portToUse,
       ipcMonitorPort,
       appConfig
-    });
+    })
 
-  
-    setConnectionStatus('connecting');
-    
+    setConnectionStatus('connecting')
+
     try {
-      const wsUrl = `ws://127.0.0.1:${portToUse}`;
-      console.log(`[IPC-MONITOR] Connecting to WebSocket at: ${wsUrl}`);
-      
-      wsRef.current = new WebSocket(wsUrl);
-      
+      const wsUrl = `ws://127.0.0.1:${portToUse}`
+      console.log(`[IPC-MONITOR] Connecting to WebSocket at: ${wsUrl}`)
+
+      wsRef.current = new WebSocket(wsUrl)
+
       wsRef.current.onopen = () => {
-        setConnectionStatus('connected');
-        setIpcIsStreaming(true);
-        setReconnectAttempts(0);
-        setIpcError(null);
-        setHasRetried(false);
-        reconnectLock.current = false;
-        lastPingRef.current = Date.now();
-        console.log(`[IPC-MONITOR] WebSocket connected to port ${portToUse}`);
-      };
-      
+        setConnectionStatus('connected')
+        setIpcIsStreaming(true)
+        setReconnectAttempts(0)
+        setIpcError(null)
+        setHasRetried(false)
+        reconnectLock.current = false
+        lastPingRef.current = Date.now()
+        console.log(`[IPC-MONITOR] WebSocket connected to port ${portToUse}`)
+      }
+
       wsRef.current.onmessage = (event) => {
         try {
-          const data = JSON.parse(event.data);
-          
+          const data = JSON.parse(event.data)
+
           if (data.type === 'ipc-message') {
-            setIpcTraffic(prev => {
-              const newTraffic = [...prev, data.data];
-              return newTraffic.slice(-maxMessages);
-            });
-            setMessageCount(prev => prev + 1);
+            setIpcTraffic((prev) => {
+              const newTraffic = [...prev, data.data]
+              return newTraffic.slice(-maxMessages)
+            })
+            setMessageCount((prev) => prev + 1)
           } else if (data.type === 'ipc-traffic') {
-            setIpcTraffic(data.data);
-            setMessageCount(data.total);
+            setIpcTraffic(data.data)
+            setMessageCount(data.total)
           } else if (data.type === 'connection') {
-            console.log('[IPC-MONITOR] Connection confirmed:', data.clientId);
+            console.log('[IPC-MONITOR] Connection confirmed:', data.clientId)
           }
-          
+
           if (lastPingRef.current) {
-            setWsLatency(Date.now() - lastPingRef.current);
-            lastPingRef.current = null;
+            setWsLatency(Date.now() - lastPingRef.current)
+            lastPingRef.current = null
           }
         } catch (err) {
-          console.error('[IPC-MONITOR] WebSocket message error:', err);
-          setIpcError('Failed to parse WebSocket message');
+          console.error('[IPC-MONITOR] WebSocket message error:', err)
+          setIpcError('Failed to parse WebSocket message')
         }
-      };
-      
-      wsRef.current.onerror = (error) => {
-        console.error('[IPC-MONITOR] WebSocket error:', error);
-        setConnectionStatus('error');
-        setIpcError(`WebSocket connection error to port ${portToUse}`);
-      };
-      
-      wsRef.current.onclose = (event) => {
-        console.log('[IPC-MONITOR] WebSocket closed:', event.code, event.reason);
-        setConnectionStatus('disconnected');
-        setIpcIsStreaming(false);
-        if (event.code === 1006 && !hasRetried && !reconnectLock.current) {
-          setHasRetried(true);
-          reconnectLock.current = true;
-          setTimeout(() => {
-            connectWebSocket();
-          }, 1000);
-        } else {
-          setReconnectAttempts(0);
-        }
-      };
-    } catch (err) {
-      console.error('[IPC-MONITOR] Failed to create WebSocket:', err);
-      setConnectionStatus('error');
-      setIpcError(`Failed to create WebSocket connection to port ${portToUse}`);
-    }
-  }, [maxMessages, reconnectAttempts, hasRetried, appConfig, hookedAppSettings, ipcMonitorPort]);
-  
+      }
 
-  
+      wsRef.current.onerror = (error) => {
+        console.error('[IPC-MONITOR] WebSocket error:', error)
+        setConnectionStatus('error')
+        setIpcError(`WebSocket connection error to port ${portToUse}`)
+      }
+
+      wsRef.current.onclose = (event) => {
+        console.log('[IPC-MONITOR] WebSocket closed:', event.code, event.reason)
+        setConnectionStatus('disconnected')
+        setIpcIsStreaming(false)
+        if (event.code === 1006 && !hasRetried && !reconnectLock.current) {
+          setHasRetried(true)
+          reconnectLock.current = true
+          setTimeout(() => {
+            connectWebSocket()
+          }, 1000)
+        } else {
+          setReconnectAttempts(0)
+        }
+      }
+    } catch (err) {
+      console.error('[IPC-MONITOR] Failed to create WebSocket:', err)
+      setConnectionStatus('error')
+      setIpcError(`Failed to create WebSocket connection to port ${portToUse}`)
+    }
+  }, [maxMessages, reconnectAttempts, hasRetried, appConfig, hookedAppSettings, ipcMonitorPort])
+
   const handleUpload = async () => {
-    setIpcIsUploading(true);
-    setIpcError(null);
-    
+    setIpcIsUploading(true)
+    setIpcError(null)
+
     try {
-      const app = appConfig;
-      
+      const app = appConfig
+
       if (!app || !app.ip) {
-        throw new Error('Selected app is missing IP information');
+        throw new Error('Selected app is missing IP information')
       }
-  
+
       if (!app.port) {
-        throw new Error('Selected app is missing port configuration');
+        throw new Error('Selected app is missing port configuration')
       }
-  
+
       if (!app.uuid) {
-        throw new Error('Selected app is missing UUID');
+        throw new Error('Selected app is missing UUID')
       }
-  
-      
-      const debugPort = app.port;
-      
-      
-      let monitorPort = app.ipc_monitor_port;
+
+      const debugPort = app.port
+
+      let monitorPort = app.ipc_monitor_port
       if (!monitorPort) {
-        monitorPort = getNextIpcMonitorPort(hookedAppSettings);
-        console.log(`[IPC-MONITOR] Assigning new monitor port ${monitorPort} to app ${app.uuid}`);
-        
-        saveAppSettings({ ...app, ipc_monitor_port: monitorPort });
+        monitorPort = getNextIpcMonitorPort(hookedAppSettings)
+        console.log(`[IPC-MONITOR] Assigning new monitor port ${monitorPort} to app ${app.uuid}`)
+
+        saveAppSettings({ ...app, ipc_monitor_port: monitorPort })
       }
-  
-      console.log(`[IPC-MONITOR] Upload starting - Debug port: ${debugPort}, Monitor port: ${monitorPort}`);
-  
-      const code = getPayloadCode(monitorPort);
-      const encodedData = window.btoa(unescape(encodeURIComponent(code)));
-      
-      
+
+      console.log(
+        `[IPC-MONITOR] Upload starting - Debug port: ${debugPort}, Monitor port: ${monitorPort}`
+      )
+
+      const code = getPayloadCode(monitorPort)
+      const encodedData = window.btoa(unescape(encodeURIComponent(code)))
+
       const response = await fetch(`http://${app.ip}:${debugPort}/console`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'Origin': `http://${app.ip}:${debugPort}`
+          Accept: 'application/json',
+          'x-spektros-token': app.token || '',
+          Origin: `http://${app.ip}:${debugPort}`
         },
         body: JSON.stringify({
           data: encodedData,
@@ -810,192 +806,186 @@ export default function IPCMonitor({ appConfig }) {
         }),
         mode: 'cors',
         credentials: 'omit'
-      });
-      
+      })
+
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`)
       }
-      
-      const result = await response.json();
+
+      const result = await response.json()
       if (!result.jobId) {
-        throw new Error('No job ID received from server');
+        throw new Error('No job ID received from server')
       }
-      
-      
-      const maxAttempts = 10;
-      let attempt = 0;
-      let delay = 500;
-      
+
+      const maxAttempts = 10
+      let attempt = 0
+      let delay = 500
+
       while (attempt < maxAttempts) {
-        await new Promise(resolve => setTimeout(resolve, delay));
-        
-        const resultResponse = await fetch(`http://${app.ip}:${debugPort}/result/${result.jobId}`);
+        await new Promise((resolve) => setTimeout(resolve, delay))
+
+        const resultResponse = await fetch(`http://${app.ip}:${debugPort}/result/${result.jobId}`, {
+          headers: { 'x-spektros-token': app.token || '' }
+        })
         if (!resultResponse.ok) {
-          throw new Error(`Failed to check job status: ${resultResponse.status}`);
+          throw new Error(`Failed to check job status: ${resultResponse.status}`)
         }
-        
-        const resultData = await resultResponse.json();
-        
+
+        const resultData = await resultResponse.json()
+
         if (resultData.error) {
-          throw new Error(`Payload execution error: ${resultData.error}`);
+          throw new Error(`Payload execution error: ${resultData.error}`)
         }
-        
+
         if (resultData.status === 'completed') {
-          setIpcIsUploaded(true);
-          console.log(`[IPC-MONITOR] Payload uploaded successfully to ${app.ip}:${debugPort}, WebSocket will be on port ${monitorPort}`);
-          
-          setTimeout(() => connectWebSocket(), 1000);
-          break;
+          setIpcIsUploaded(true)
+          console.log(
+            `[IPC-MONITOR] Payload uploaded successfully to ${app.ip}:${debugPort}, WebSocket will be on port ${monitorPort}`
+          )
+
+          setTimeout(() => connectWebSocket(), 1000)
+          break
         }
-        
-        attempt++;
-        delay = Math.min(delay * 1.5, 3000);
+
+        attempt++
+        delay = Math.min(delay * 1.5, 3000)
       }
-      
+
       if (attempt >= maxAttempts) {
-        throw new Error('Timeout waiting for payload execution');
+        throw new Error('Timeout waiting for payload execution')
       }
-      
     } catch (err) {
-      console.error('[IPC-MONITOR] Upload error:', err);
-      setIpcError(`Upload failed: ${err.message}`);
-      setIpcIsUploaded(false);
+      console.error('[IPC-MONITOR] Upload error:', err)
+      setIpcError(`Upload failed: ${err.message}`)
+      setIpcIsUploaded(false)
     } finally {
-      setIpcIsUploading(false);
+      setIpcIsUploading(false)
     }
-  };
-  
+  }
 
-  
   useEffect(() => {
-    
     if (ipcIsUploaded && connectionStatus === 'disconnected' && ipcMonitorPort !== null) {
-      connectWebSocket();
+      connectWebSocket()
     }
-    
-  }, [ipcIsUploaded, ipcMonitorPort]);
+  }, [ipcIsUploaded, ipcMonitorPort])
 
-  
   const handleDisconnect = useCallback(() => {
-    
-    setHasRetried(false); 
+    setHasRetried(false)
     if (reconnectTimeoutRef.current) {
-      clearTimeout(reconnectTimeoutRef.current);
-      reconnectTimeoutRef.current = null;
+      clearTimeout(reconnectTimeoutRef.current)
+      reconnectTimeoutRef.current = null
     }
     if (wsRef.current) {
-      wsRef.current.close(1000, 'Manual disconnect');
-      wsRef.current = null;
+      wsRef.current.close(1000, 'Manual disconnect')
+      wsRef.current = null
     }
-    setConnectionStatus('disconnected');
-    setIpcIsStreaming(false);
-    setReconnectAttempts(0);
-  }, []);
+    setConnectionStatus('disconnected')
+    setIpcIsStreaming(false)
+    setReconnectAttempts(0)
+  }, [])
 
-  
   const handleResetPayload = useCallback(() => {
-    handleDisconnect();
-    setIpcIsUploaded(false);
-    setMessageCount(0);
-    setIpcError(null);
-    setConnectionStatus('disconnected');
-    setReconnectAttempts(0);
-    setHasRetried(false);
-  }, [handleDisconnect]);
+    handleDisconnect()
+    setIpcIsUploaded(false)
+    setMessageCount(0)
+    setIpcError(null)
+    setConnectionStatus('disconnected')
+    setReconnectAttempts(0)
+    setHasRetried(false)
+  }, [handleDisconnect])
 
-  
   const filteredTraffic = useMemo(() => {
-    if (!filterText.trim()) return ipcTraffic;
-    
-    const searchTerm = filterText.toLowerCase();
-    return ipcTraffic.filter(item => 
-      item.channel?.toLowerCase().includes(searchTerm) ||
-      item.type?.toLowerCase().includes(searchTerm) ||
-      JSON.stringify(item.args || '').toLowerCase().includes(searchTerm)
-    );
-  }, [ipcTraffic, filterText]);
+    if (!filterText.trim()) return ipcTraffic
 
-  
+    const searchTerm = filterText.toLowerCase()
+    return ipcTraffic.filter(
+      (item) =>
+        item.channel?.toLowerCase().includes(searchTerm) ||
+        item.type?.toLowerCase().includes(searchTerm) ||
+        JSON.stringify(item.args || '')
+          .toLowerCase()
+          .includes(searchTerm)
+    )
+  }, [ipcTraffic, filterText])
+
   useEffect(() => {
     if (autoScroll && tableContainerRef.current) {
-      tableContainerRef.current.scrollTop = tableContainerRef.current.scrollHeight;
+      tableContainerRef.current.scrollTop = tableContainerRef.current.scrollHeight
     }
-  }, [filteredTraffic, autoScroll]);
+  }, [filteredTraffic, autoScroll])
 
-  
   const handleExport = useCallback(() => {
     const exportData = {
       exported: new Date().toISOString(),
       app: appConfig,
       messageCount: ipcTraffic.length,
       messages: ipcTraffic
-    };
-    
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'ipc-traffic-' + new Date().toISOString().slice(0, 19).replace(/:/g, '-') + '.json';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }, [ipcTraffic, appConfig]);
+    }
 
-  
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'ipc-traffic-' + new Date().toISOString().slice(0, 19).replace(/:/g, '-') + '.json'
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  }, [ipcTraffic, appConfig])
+
   useEffect(() => {
     return () => {
-      handleDisconnect();
-    };
-  }, [handleDisconnect]);
+      handleDisconnect()
+    }
+  }, [handleDisconnect])
 
-  
   const getStatusColor = () => {
     switch (connectionStatus) {
-      case 'connected': return 'success';
-      case 'connecting': return 'warning';
-      case 'error': return 'error';
-      default: return 'default';
+      case 'connected':
+        return 'success'
+      case 'connecting':
+        return 'warning'
+      case 'error':
+        return 'error'
+      default:
+        return 'default'
     }
-  };
+  }
 
-  
   useEffect(() => {
-    handleResetPayload();
-    
-  }, [config?.uuid]);
+    handleResetPayload()
+  }, [config?.uuid])
 
   return (
-    <Box sx={{ 
-      p: 2, 
-      backgroundColor: theme.palette.background.paper,
-      borderRadius: 1,
-      height: '100%',
-      display: 'flex',
-      flexDirection: 'column'
-    }}>
+    <Box
+      sx={{
+        p: 2,
+        backgroundColor: theme.palette.background.paper,
+        borderRadius: 1,
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column'
+      }}
+    >
       {}
-      <Box sx={{ 
-        display: 'flex', 
-        alignItems: 'center', 
-        justifyContent: 'space-between',
-        mb: 2 
-      }}>
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          mb: 2
+        }}
+      >
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Typography variant="subtitle2">IPC Monitor</Typography>
-          <Chip 
-            size="small" 
-            label={connectionStatus}
-            color={getStatusColor()}
-            variant="outlined"
-          />
+          <Chip size="small" label={connectionStatus} color={getStatusColor()} variant="outlined" />
           {wsLatency && (
             <Typography variant="caption" color={theme.palette.text.secondary}>
               {wsLatency}ms
             </Typography>
           )}
         </Box>
-        
+
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           {}
           {!ipcMonitorPort && (
@@ -1012,7 +1002,7 @@ export default function IPCMonitor({ appConfig }) {
               </span>
             </Tooltip>
           )}
-          
+
           {}
           {ipcMonitorPort && (
             <Tooltip title="Connect to WebSocket">
@@ -1028,7 +1018,7 @@ export default function IPCMonitor({ appConfig }) {
               </span>
             </Tooltip>
           )}
-          
+
           <Tooltip title="Disconnect">
             <span>
               <IconButton
@@ -1041,7 +1031,7 @@ export default function IPCMonitor({ appConfig }) {
               </IconButton>
             </span>
           </Tooltip>
-          
+
           <Tooltip title="Reset monitor state">
             <span>
               <IconButton
@@ -1054,7 +1044,7 @@ export default function IPCMonitor({ appConfig }) {
               </IconButton>
             </span>
           </Tooltip>
-          
+
           <Tooltip title="Clear traffic">
             <span>
               <IconButton
@@ -1067,7 +1057,7 @@ export default function IPCMonitor({ appConfig }) {
               </IconButton>
             </span>
           </Tooltip>
-          
+
           <Tooltip title="Export data">
             <span>
               <IconButton
@@ -1080,13 +1070,9 @@ export default function IPCMonitor({ appConfig }) {
               </IconButton>
             </span>
           </Tooltip>
-          
+
           <Tooltip title="Settings">
-            <IconButton
-              color="info"
-              size="small"
-              onClick={() => setShowSettings(!showSettings)}
-            >
+            <IconButton color="info" size="small" onClick={() => setShowSettings(!showSettings)}>
               <SettingsIcon />
             </IconButton>
           </Tooltip>
@@ -1103,7 +1089,9 @@ export default function IPCMonitor({ appConfig }) {
       {}
       <Collapse in={showSettings}>
         <Paper sx={{ p: 2, mb: 2, backgroundColor: theme.palette.background.paper }}>
-          <Typography variant="subtitle2" gutterBottom>Settings</Typography>
+          <Typography variant="subtitle2" gutterBottom>
+            Settings
+          </Typography>
           <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
             <FormControlLabel
               control={
@@ -1119,7 +1107,9 @@ export default function IPCMonitor({ appConfig }) {
               label="Max Messages"
               type="number"
               value={maxMessages}
-              onChange={(e) => setMaxMessages(Math.max(100, Math.min(5000, parseInt(e.target.value) || 1000)))}
+              onChange={(e) =>
+                setMaxMessages(Math.max(100, Math.min(5000, parseInt(e.target.value) || 1000)))
+              }
               size="small"
               sx={{ width: 120 }}
             />
@@ -1149,9 +1139,9 @@ export default function IPCMonitor({ appConfig }) {
             </Typography>
           </Badge>
         </Box>
-        
-        <Tabs 
-          value={selectedTab} 
+
+        <Tabs
+          value={selectedTab}
           onChange={(_, newValue) => setSelectedTab(newValue)}
           variant="scrollable"
           scrollButtons="auto"
@@ -1164,15 +1154,17 @@ export default function IPCMonitor({ appConfig }) {
       </Box>
 
       {}
-      <Box sx={{ 
-        flexGrow: 1,
-        overflowY: 'auto',
-        fontFamily: 'monospace',
-        fontSize: '0.875rem'
-      }}>
+      <Box
+        sx={{
+          flexGrow: 1,
+          overflowY: 'auto',
+          fontFamily: 'monospace',
+          fontSize: '0.875rem'
+        }}
+      >
         {filteredTraffic.length > 0 ? (
-          <TableContainer 
-            component={Paper} 
+          <TableContainer
+            component={Paper}
             sx={{ backgroundColor: theme.palette.background.nav, maxHeight: '100%' }}
             ref={tableContainerRef}
           >
@@ -1190,30 +1182,39 @@ export default function IPCMonitor({ appConfig }) {
               </TableHead>
               <TableBody>
                 {filteredTraffic
-                  .filter(item => {
-                    if (selectedTab === 0) return true;
-                    if (selectedTab === 1) return item.type.includes('handle') || item.type.includes('on');
-                    if (selectedTab === 2) return item.type.includes('result') || item.type.includes('complete');
-                    if (selectedTab === 3) return item.type.includes('error');
-                    return true;
+                  .filter((item) => {
+                    if (selectedTab === 0) return true
+                    if (selectedTab === 1)
+                      return item.type.includes('handle') || item.type.includes('on')
+                    if (selectedTab === 2)
+                      return item.type.includes('result') || item.type.includes('complete')
+                    if (selectedTab === 3) return item.type.includes('error')
+                    return true
                   })
                   .map((item, index) => [
                     <TableRow
                       key={item.id || index}
                       hover
-                      sx={{ 
+                      sx={{
                         cursor: 'pointer',
                         '&:hover': { backgroundColor: theme.palette.background.nav }
                       }}
                       onClick={() => setIpcExpandedRow(ipcExpandedRow === index ? null : index)}
                     >
                       <TableCell>
-                        {ipcExpandedRow === index ? 
-                          <ExpandLessIcon fontSize="small" /> : 
+                        {ipcExpandedRow === index ? (
+                          <ExpandLessIcon fontSize="small" />
+                        ) : (
                           <ExpandMoreIcon fontSize="small" />
-                        }
+                        )}
                       </TableCell>
-                      <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.75rem', color: theme.palette.text.primary }}>
+                      <TableCell
+                        sx={{
+                          fontFamily: 'monospace',
+                          fontSize: '0.75rem',
+                          color: theme.palette.text.primary
+                        }}
+                      >
                         {new Date(item.timestamp).toLocaleTimeString()}
                       </TableCell>
                       <TableCell>
@@ -1221,55 +1222,67 @@ export default function IPCMonitor({ appConfig }) {
                           label={item.type.replace('ipc_', '')}
                           size="small"
                           color={
-                            item.type.includes('error') ? 'error' :
-                            item.type.includes('result') || item.type.includes('complete') ? 'success' :
-                            item.type.includes('handle') ? 'info' :
-                            'primary'
+                            item.type.includes('error')
+                              ? 'error'
+                              : item.type.includes('result') || item.type.includes('complete')
+                                ? 'success'
+                                : item.type.includes('handle')
+                                  ? 'info'
+                                  : 'primary'
                           }
                           variant="outlined"
                         />
                       </TableCell>
-                      <TableCell sx={{ 
-                        color: theme.palette.text.primary, 
-                        fontFamily: 'monospace',
-                        fontSize: '0.8rem',
-                        maxWidth: 200,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap'
-                      }}>
+                      <TableCell
+                        sx={{
+                          color: theme.palette.text.primary,
+                          fontFamily: 'monospace',
+                          fontSize: '0.8rem',
+                          maxWidth: 200,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
                         {item.channel}
                       </TableCell>
                       <TableCell sx={{ fontSize: '0.75rem', color: theme.palette.text.primary }}>
                         {item.sender?.id || '-'}
                       </TableCell>
-                      <TableCell sx={{ 
-                        maxWidth: 300,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis'
-                      }}>
+                      <TableCell
+                        sx={{
+                          maxWidth: 300,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis'
+                        }}
+                      >
                         {item.error ? (
                           <Typography color="error" variant="body2">
                             {item.error}
                           </Typography>
                         ) : item.args ? (
-                          <Typography sx={{ 
-                            color: theme.palette.text.primary, 
-                            fontFamily: 'monospace',
-                            fontSize: '0.75rem'
-                          }}>
-                            {JSON.stringify(item.args).length > 100 ? 
-                              JSON.stringify(item.args).substring(0, 100) + '...' :
-                              JSON.stringify(item.args)
-                            }
+                          <Typography
+                            sx={{
+                              color: theme.palette.text.primary,
+                              fontFamily: 'monospace',
+                              fontSize: '0.75rem'
+                            }}
+                          >
+                            {JSON.stringify(item.args).length > 100
+                              ? JSON.stringify(item.args).substring(0, 100) + '...'
+                              : JSON.stringify(item.args)}
                           </Typography>
                         ) : item.result ? (
-                          <Typography sx={{ 
-                            color: theme.palette.text.primary,
-                            fontFamily: 'monospace',
-                            fontSize: '0.75rem'
-                          }}>
-                            {typeof item.result === 'string' ? item.result : JSON.stringify(item.result)}
+                          <Typography
+                            sx={{
+                              color: theme.palette.text.primary,
+                              fontFamily: 'monospace',
+                              fontSize: '0.75rem'
+                            }}
+                          >
+                            {typeof item.result === 'string'
+                              ? item.result
+                              : JSON.stringify(item.result)}
                           </Typography>
                         ) : null}
                       </TableCell>
@@ -1277,24 +1290,31 @@ export default function IPCMonitor({ appConfig }) {
                         {item.performance?.duration ? `${item.performance.duration}ms` : '-'}
                       </TableCell>
                     </TableRow>,
-                    
-                    
+
                     ipcExpandedRow === index && (
                       <TableRow key={`${item.id || index}-expanded`}>
-                        <TableCell colSpan={7} sx={{ backgroundColor: theme.palette.background.terminal, p: 2 }}>
-                          <Box sx={{ 
-                            fontSize: '0.8em', 
-                            color: theme.palette.text.primary, 
-                            fontFamily: 'monospace',
-                            whiteSpace: 'pre-wrap', 
-                            wordBreak: 'break-all',
-                            maxHeight: 400,
-                            overflow: 'auto',
-                            backgroundColor: theme.palette.background.terminal,
-                            p: 2,
-                            borderRadius: 1
-                          }}>
-                            <Typography variant="subtitle2" sx={{ color: theme.palette.text.primary, mb: 1 }}>
+                        <TableCell
+                          colSpan={7}
+                          sx={{ backgroundColor: theme.palette.background.terminal, p: 2 }}
+                        >
+                          <Box
+                            sx={{
+                              fontSize: '0.8em',
+                              color: theme.palette.text.primary,
+                              fontFamily: 'monospace',
+                              whiteSpace: 'pre-wrap',
+                              wordBreak: 'break-all',
+                              maxHeight: 400,
+                              overflow: 'auto',
+                              backgroundColor: theme.palette.background.terminal,
+                              p: 2,
+                              borderRadius: 1
+                            }}
+                          >
+                            <Typography
+                              variant="subtitle2"
+                              sx={{ color: theme.palette.text.primary, mb: 1 }}
+                            >
                               Full Message Details
                             </Typography>
                             {JSON.stringify(item, null, 2)}
@@ -1307,29 +1327,32 @@ export default function IPCMonitor({ appConfig }) {
             </Table>
           </TableContainer>
         ) : (
-          <Box sx={{ 
-            display: 'flex', 
-            flexDirection: 'column', 
-            alignItems: 'center', 
-            justifyContent: 'center',
-            height: '100%',
-            gap: 2
-          }}>
+          <Box
+            sx={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              height: '100%',
+              gap: 2
+            }}
+          >
             <Typography color={theme.palette.text.secondary} variant="h6">
-              {!ipcMonitorPort ? 'Upload payload to start monitoring' :
-               connectionStatus === 'disconnected' ? 'Connect to start streaming' :
-               connectionStatus === 'connecting' ? 'Connecting to WebSocket...' :
-               'Waiting for IPC traffic'}
+              {!ipcMonitorPort
+                ? 'Upload payload to start monitoring'
+                : connectionStatus === 'disconnected'
+                  ? 'Connect to start streaming'
+                  : connectionStatus === 'connecting'
+                    ? 'Connecting to WebSocket...'
+                    : 'Waiting for IPC traffic'}
             </Typography>
-            
-            {connectionStatus === 'connecting' && (
-              <CircularProgress size={24} />
-            )}
-            
+
+            {connectionStatus === 'connecting' && <CircularProgress size={24} />}
+
             {connectionStatus === 'connected' && (
               <>
-                <SensorIcon 
-                  sx={{ 
+                <SensorIcon
+                  sx={{
                     fontSize: 48,
                     color: theme.palette.text.primary,
                     animation: 'spin 1s linear infinite',
@@ -1337,17 +1360,17 @@ export default function IPCMonitor({ appConfig }) {
                       '0%': { transform: 'rotate(0deg)' },
                       '100%': { transform: 'rotate(360deg)' }
                     }
-                  }} 
+                  }}
                 />
                 <Typography variant="body2" color={theme.palette.text.secondary}>
                   The monitor is active. IPC traffic will appear here as it occurs.
                 </Typography>
               </>
             )}
-            
+
             {!ipcMonitorPort && (
-              <Button 
-                variant="contained" 
+              <Button
+                variant="contained"
                 startIcon={<UploadIcon />}
                 onClick={handleUpload}
                 disabled={ipcIsUploading || !appConfig}
@@ -1358,24 +1381,25 @@ export default function IPCMonitor({ appConfig }) {
           </Box>
         )}
       </Box>
-      
+
       {}
-      <Box sx={{ 
-        mt: 1, 
-        pt: 1, 
-        borderTop: 1, 
-        borderColor: 'divider',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center'
-      }}>
+      <Box
+        sx={{
+          mt: 1,
+          pt: 1,
+          borderTop: 1,
+          borderColor: 'divider',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center'
+        }}
+      >
         <Typography variant="caption" color={theme.palette.text.secondary}>
-          Status: {connectionStatus} | 
-          Messages: {filteredTraffic.length}/{messageCount} | 
+          Status: {connectionStatus} | Messages: {filteredTraffic.length}/{messageCount} |
           {reconnectAttempts > 0 && `Reconnect attempts: ${reconnectAttempts} | `}
           {hasRetried && connectionStatus !== 'connected' && 'Auto-reconnect: ATTEMPTED'}
         </Typography>
-        
+
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           {wsLatency && (
             <Typography variant="caption" color={theme.palette.text.secondary}>
@@ -1388,5 +1412,5 @@ export default function IPCMonitor({ appConfig }) {
         </Box>
       </Box>
     </Box>
-  );
+  )
 }

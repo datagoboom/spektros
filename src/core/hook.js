@@ -1,11 +1,12 @@
 const hook = {
-    name: 'Hook',
-    description: 'Main hook for the application',
-    target: 'main',
-    code: `
-  // Configuration - Edit these values as needed
+  name: 'Hook',
+  description: 'Main hook for the application',
+  target: 'main',
+  code: `
+  // Configuration - templated by the Spektros core at inject time
   const CONFIG = {
       APP_UUID: '{{ APP_UUID }}',
+      AUTH_TOKEN: '{{ AUTH_TOKEN }}',
       DEBUG_PORT: {{ DEBUG_PORT }},
       DEBUG_HOST: '{{ DEBUG_HOST }}',
       CALL_HOME_HOST: '{{ CALL_HOME_HOST }}',
@@ -14,22 +15,22 @@ const hook = {
       JOB_TIMEOUT: {{ JOB_TIMEOUT }}, //  timeout for jobs
       ENABLE_CALL_HOME: {{ ENABLE_CALL_HOME }}
   };
-  
+
   console.log('[SPEKTROS-HOOK] Initializing production debug interface...');
-  
+
   (function() {
       'use strict';
-      
+
       // Prevent multiple instances
       if (global._debugToolLoaded) {
           console.log('[SPEKTROS-HOOK] Already loaded, skipping initialization');
           return;
       }
       global._debugToolLoaded = true;
-      
+
       // Dependencies
       let electron, app, BrowserWindow, http, crypto;
-      
+
       try {
           electron = require('electron');
           ({ app, BrowserWindow } = electron);
@@ -39,17 +40,31 @@ const hook = {
           console.error('[SPEKTROS-HOOK] Failed to load required modules:', error.message);
           return;
       }
-      
+
       // Job storage - results are deleted after retrieval
       const jobs = new Map();
-      
+
       // Global variables for IPC monitoring
       global.ipc_monitor_port = null;
-      
+
       // Utility functions
       const utils = {
           generateJobId: () => crypto.randomBytes(8).toString('hex'),
-          
+
+          // Constant-time control-token check. Every control request must carry
+          // the token the core baked into this hook; without it the endpoint is
+          // open RCE to any local process or web page.
+          authorized: (req) => {
+              const provided = req.headers['x-spektros-token'] || '';
+              const expected = CONFIG.AUTH_TOKEN || '';
+              if (provided.length !== expected.length) return false;
+              try {
+                  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+              } catch (error) {
+                  return false;
+              }
+          },
+
           decodeBase64: (data) => {
               try {
                   return Buffer.from(data, 'base64').toString('utf-8');
@@ -57,7 +72,7 @@ const hook = {
                   throw new Error(\`Invalid base64 data: \${error.message}\`);
               }
           },
-          
+
           safeStringify: (obj) => {
               try {
                   return JSON.stringify(obj, null, 2);
@@ -65,16 +80,16 @@ const hook = {
                   return \`[Serialization Error: \${error.message}]\`;
               }
           },
-          
+
           logRequest: (method, path, jobId = null) => {
               const timestamp = new Date().toISOString();
               console.log(\`[SPEKTROS-HOOK] \${timestamp} \${method} \${path}\${jobId ? \` (Job: \${jobId})\` : ''}\`);
           }
       };
-      
+
       // Store the actual debug port used by the server
       let actualDebugPort = CONFIG.DEBUG_PORT;
-      
+
       // Job management
       const jobManager = {
           create: (code, process, timeout = CONFIG.JOB_TIMEOUT) => {
@@ -93,11 +108,11 @@ const hook = {
                       });
                   }, timeout)
               };
-              
+
               jobs.set(jobId, job);
               return jobId;
           },
-          
+
           setResult: (jobId, result) => {
               const job = jobs.get(jobId);
               if (job) {
@@ -105,16 +120,16 @@ const hook = {
                   if (job.timeout) {
                       clearTimeout(job.timeout);
                   }
-                  
+
                   // Update job with result
                   Object.assign(job, result, {
                       completed: Date.now()
                   });
-                  
+
                   console.log(\`[SPEKTROS-HOOK] Job \${jobId} completed with status: \${result.status}\`);
               }
           },
-          
+
           getAndDelete: (jobId) => {
               const job = jobs.get(jobId);
               if (job) {
@@ -126,11 +141,11 @@ const hook = {
               }
               return job;
           },
-          
+
           cleanup: () => {
               const now = Date.now();
               let cleaned = 0;
-              
+
               for (const [id, job] of jobs.entries()) {
                   // Remove jobs older than 5 minutes
                   if (now - job.created > 300000) {
@@ -141,19 +156,19 @@ const hook = {
                       cleaned++;
                   }
               }
-              
+
               if (cleaned > 0) {
                   console.log(\`[SPEKTROS-HOOK] Cleaned up \${cleaned} old jobs\`);
               }
           }
       };
-      
+
       // Code execution handlers
       const executors = {
           main: async (code, jobId) => {
               try {
                   console.log(\`[SPEKTROS-HOOK] Executing in main process (Job: \${jobId})\`);
-                  
+
                   // Create a safe execution context
                   const result = await (async function() {
                       // Provide useful context in main process
@@ -164,20 +179,20 @@ const hook = {
                           versions: process.versions,
                           platform: process.platform
                       };
-                      
+
                       // Make context available in execution
-                      return await eval(\`(async function() { 
+                      return await eval(\`(async function() {
                           const { app, BrowserWindow, windows, versions, platform } = arguments[0];
                           \${code}
                       })\`)(debugContext);
                   })();
-                  
+
                   jobManager.setResult(jobId, {
                       status: 'completed',
                       result: result,
                       process: 'main'
                   });
-                  
+
               } catch (error) {
                   jobManager.setResult(jobId, {
                       status: 'error',
@@ -187,23 +202,23 @@ const hook = {
                   });
               }
           },
-          
+
           renderer: async (code, jobId) => {
               try {
                   console.log(\`[SPEKTROS-HOOK] Executing in renderer process (Job: \${jobId})\`);
-                  
+
                   const windows = BrowserWindow.getAllWindows();
                   const activeWindow = windows.find(w => w.isFocused()) || windows[0];
-                  
+
                   if (!activeWindow || !activeWindow.webContents) {
                       throw new Error('No active window with webContents available');
                   }
-                  
+
                   // Execute in renderer with error handling
                   const result = await activeWindow.webContents.executeJavaScript(\`
                       (async function() {
                           try {
-                              
+
                               const debugContext = {
                                   location: window.location,
                                   document: document,
@@ -211,8 +226,8 @@ const hook = {
                                   sessionStorage: sessionStorage,
                                   navigator: navigator
                               };
-                              
-                              
+
+
                               return await (async function() {
                                   \${code}
                               })();
@@ -226,19 +241,19 @@ const hook = {
                           }
                       })();
                   \`);
-                  
+
                   // Check if renderer returned an error
                   if (result && result.__error) {
                       throw new Error(\`Renderer error: \${result.message}\`);
                   }
-                  
+
                   jobManager.setResult(jobId, {
                       status: 'completed',
                       result: result,
                       process: 'renderer',
                       windowId: activeWindow.id
                   });
-                  
+
               } catch (error) {
                   jobManager.setResult(jobId, {
                       status: 'error',
@@ -249,12 +264,12 @@ const hook = {
               }
           }
       };
-      
+
       // App info collector
       const getAppInfo = () => {
           try {
               const windows = BrowserWindow.getAllWindows();
-              
+
               return {
                   app: {
                       name: app.getName(),
@@ -291,14 +306,14 @@ const hook = {
               };
           }
       };
-      
+
       // Call home functionality
       const callHome = () => {
           if (!CONFIG.ENABLE_CALL_HOME) {
               console.log('[SPEKTROS-HOOK] Call home disabled in config');
               return;
           }
-          
+
           try {
               // Get local IP address
               let ip = '127.0.0.1';
@@ -320,13 +335,14 @@ const hook = {
               const postData = utils.safeStringify({
                   app_name: app.getName(),
                   uuid: CONFIG.APP_UUID,
+                  token: CONFIG.AUTH_TOKEN,
                   timestamp: Date.now(),
                   active_jobs: jobs.size,
                   port: actualDebugPort,
                   ip: ip,
                   ipc_monitor_port: global.ipc_monitor_port
               });
-              
+
               const options = {
                   hostname: CONFIG.CALL_HOME_HOST,
                   port: CONFIG.CALL_HOME_PORT,
@@ -338,16 +354,16 @@ const hook = {
                   },
                   timeout: 5000
               };
-              
+
               console.log(\`[SPEKTROS-HOOK] Attempting call home to \${CONFIG.CALL_HOME_HOST}:\${CONFIG.CALL_HOME_PORT}\`);
-              
+
               const req = http.request(options, (res) => {
                   let responseData = '';
-                  
+
                   res.on('data', (chunk) => {
                       responseData += chunk;
                   });
-                  
+
                   res.on('end', () => {
                       if (res.statusCode === 200) {
                           console.log('[SPEKTROS-HOOK] Call home successful');
@@ -359,69 +375,77 @@ const hook = {
                       }
                   });
               });
-              
+
               req.on('error', (error) => {
                   console.log(\`[SPEKTROS-HOOK] Call home error: \${error.message}\`);
                   if (error.code === 'ECONNREFUSED') {
                       console.log(\`[SPEKTROS-HOOK] Is the call-home server running on \${CONFIG.CALL_HOME_HOST}:\${CONFIG.CALL_HOME_PORT}?\`);
                   }
               });
-              
+
               req.on('timeout', () => {
                   console.log('[SPEKTROS-HOOK] Call home timed out');
                   req.destroy();
               });
-              
+
               req.write(postData);
               req.end();
-              
+
           } catch (error) {
               console.log(\`[SPEKTROS-HOOK] Call home exception: \${error.message}\`);
           }
       };
-      
+
       // HTTP server setup
       const createServer = () => {
           const server = http.createServer(async (req, res) => {
-              // Set CORS headers
+              // Set CORS headers. Allow the control token through preflight;
+              // the renderer sends it as a custom header.
               res.setHeader('Access-Control-Allow-Origin', '*');
               res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-              res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+              res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-spektros-token');
               res.setHeader('Content-Type', 'application/json');
-              
+
               // Handle preflight
               if (req.method === 'OPTIONS') {
                   res.writeHead(200);
                   res.end();
                   return;
               }
-              
+
+              // Reject any control request without the correct token.
+              if (!utils.authorized(req)) {
+                  res.writeHead(401);
+                  res.end(utils.safeStringify({ error: 'Unauthorized' }));
+                  return;
+              }
+
               try {
                   const url = new URL(req.url, \`http://\${CONFIG.DEBUG_HOST}:\${CONFIG.DEBUG_PORT}\`);
                   const path = url.pathname;
-                  
-                  
+
+
                   if (req.method === 'GET' && path === '/info') {
                       utils.logRequest('GET', '/info');
-                      
+
                       const info = getAppInfo();
                       res.writeHead(200);
                       res.end(utils.safeStringify(info));
                   }
-                  
-                  
+
+
                   else if (req.method === 'POST' && path === '/console') {
                       let body = '';
-                      
+
                       req.on('data', chunk => {
                           body += chunk.toString();
                       });
-                      
+
                       req.on('end', async () => {
                           try {
                               const payload = JSON.parse(body);
-                              
-                              
+
+
                               if (!payload.data || !payload.process) {
                                   res.writeHead(400);
                                   res.end(utils.safeStringify({
@@ -429,7 +453,7 @@ const hook = {
                                   }));
                                   return;
                               }
-                              
+
                               if (!['main', 'renderer'].includes(payload.process)) {
                                   res.writeHead(400);
                                   res.end(utils.safeStringify({
@@ -437,26 +461,26 @@ const hook = {
                                   }));
                                   return;
                               }
-                              
-                              
+
+
                               const code = utils.decodeBase64(payload.data);
                               const jobId = jobManager.create(code, payload.process);
-                              
+
                               utils.logRequest('POST', '/console', jobId);
-                              
-                              
+
+
                               res.writeHead(200);
                               res.end(utils.safeStringify({
                                   jobId,
                                   status: 'pending',
                                   process: payload.process
                               }));
-                              
-                              
+
+
                               setImmediate(() => {
                                   executors[payload.process](code, jobId);
                               });
-                              
+
                           } catch (error) {
                               res.writeHead(400);
                               res.end(utils.safeStringify({
@@ -465,14 +489,14 @@ const hook = {
                           }
                       });
                   }
-                  
-                  
+
+
                   else if (req.method === 'GET' && path.match(/^\\/result\\/[a-f0-9]+$/)) {
                       const jobId = path.split('/')[2];
                       utils.logRequest('GET', \`/result/\${jobId}\`, jobId);
-                      
-                      const job = jobManager.getAndDelete(jobId);
-                      
+
+                      const job = jobs.get(jobId);
+
                       if (!job) {
                           res.writeHead(404);
                           res.end(utils.safeStringify({
@@ -480,7 +504,13 @@ const hook = {
                           }));
                           return;
                       }
-                      
+
+                      // Leave pending jobs in place so callers can poll; only
+                      // consume the job once it has reached a terminal state.
+                      if (job.status !== 'pending') {
+                          jobManager.getAndDelete(jobId);
+                      }
+
                       res.writeHead(200);
                       res.end(utils.safeStringify({
                           jobId: job.id,
@@ -494,8 +524,8 @@ const hook = {
                           windowId: job.windowId || null
                       }));
                   }
-                  
-                  
+
+
                   else {
                       res.writeHead(404);
                       res.end(utils.safeStringify({
@@ -507,7 +537,7 @@ const hook = {
                           ]
                       }));
                   }
-                  
+
               } catch (error) {
                   console.error('[SPEKTROS-HOOK] Request error:', error);
                   res.writeHead(500);
@@ -516,15 +546,15 @@ const hook = {
                   }));
               }
           });
-          
+
           return server;
       };
-      
-      
+
+
       const initialize = () => {
           try {
               const server = createServer();
-              
+
               server.listen(CONFIG.DEBUG_PORT, CONFIG.DEBUG_HOST, () => {
                   actualDebugPort = server.address().port;
                   console.log(\`[SPEKTROS-HOOK] Server listening on http://\${CONFIG.DEBUG_HOST}:\${actualDebugPort}\`);
@@ -533,28 +563,28 @@ const hook = {
                   console.log(\`[SPEKTROS-HOOK]   POST /console - Execute code (data: base64, process: main|renderer)\`);
                   console.log(\`[SPEKTROS-HOOK]   GET  /result/:jobId - Retrieve execution results\`);
               });
-              
+
               server.on('error', (error) => {
                   console.error('[SPEKTROS-HOOK] Server error:', error);
               });
-              
-              
-              setInterval(jobManager.cleanup, 60000); 
-              
-              
+
+
+              setInterval(jobManager.cleanup, 60000);
+
+
               if (CONFIG.ENABLE_CALL_HOME) {
                   setInterval(callHome, CONFIG.CALL_HOME_INTERVAL);
-                  setTimeout(callHome, 5000); 
+                  setTimeout(callHome, 5000);
               }
-              
+
               console.log('[SPEKTROS-HOOK] Initialization complete');
-              
+
           } catch (error) {
               console.error('[SPEKTROS-HOOK] Initialization failed:', error);
           }
       };
-      
-      
+
+
       if (app.isReady()) {
           initialize();
       } else {
@@ -562,9 +592,9 @@ const hook = {
               setTimeout(initialize, 1000);
           });
       }
-      
+
   })();
   `
-  };
+}
 
-export default hook;
+export default hook
