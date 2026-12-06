@@ -3,7 +3,7 @@ import { promises as fs } from 'fs'
 import { existsSync } from 'fs'
 import { createHash, randomBytes } from 'crypto'
 import { tmpdir } from 'os'
-import { extractAll, createPackage } from '@electron/asar'
+import { extractAll, createPackage, uncache } from '@electron/asar'
 import hook from './hook'
 
 // Injection engine. Framework-agnostic: all app-specific paths are supplied by
@@ -62,6 +62,9 @@ async function repackAsar(extractDir, outputPath) {
   try {
     console.log(`📦 Repacking ASAR file: ${outputPath}`)
     await createPackage(extractDir, outputPath)
+    // Invalidate @electron/asar's path-keyed header cache so a later read of
+    // this rewritten archive in the same process sees the new contents.
+    uncache(outputPath)
     console.log(`✅ ASAR repacked successfully`)
   } catch (error) {
     throw new Error(`Failed to repack ASAR: ${error.message}`)
@@ -418,6 +421,8 @@ export function createInjector({ payloadsPath, backupsPath }) {
     }
 
     await fs.copyFile(backupPath, asarPath)
+    // The archive at this path has changed on disk; drop any cached header.
+    uncache(asarPath)
 
     return { success: true, message: 'ASAR restored from backup successfully' }
   }

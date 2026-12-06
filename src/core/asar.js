@@ -1,4 +1,4 @@
-import { extractAll, createPackage } from '@electron/asar'
+import { extractAll, createPackage, uncache } from '@electron/asar'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { mkdtempSync, readFileSync } from 'fs'
@@ -81,6 +81,8 @@ function getFileType(fileName) {
 
   const typeMap = {
     js: 'javascript',
+    cjs: 'javascript',
+    mjs: 'javascript',
     jsx: 'javascript',
     ts: 'typescript',
     tsx: 'typescript',
@@ -351,6 +353,8 @@ function highlightMatches(line, matches) {
 function isTextFile(fileName) {
   const textExtensions = [
     'js',
+    'cjs',
+    'mjs',
     'jsx',
     'ts',
     'tsx',
@@ -447,6 +451,10 @@ async function replaceInFiles(tmpDir, searchQuery, replaceText, options = {}, ta
 async function repackAsar(sourceDir, outputPath) {
   try {
     await createPackage(sourceDir, outputPath)
+    // Drop @electron/asar's cached header for this path; it is keyed by path
+    // and would otherwise serve stale offsets when the archive is re-read in
+    // the same process after being rewritten in place.
+    uncache(outputPath)
     console.log(`✅ Repacked ASAR to ${outputPath}`)
     return { success: true, outputPath }
   } catch (error) {
