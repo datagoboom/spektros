@@ -5,8 +5,8 @@
 console.log = (...args) => console.error(...args)
 console.warn = (...args) => console.error(...args)
 
-import { existsSync, mkdirSync, rmSync } from 'fs'
-import { resolve, join, sep } from 'path'
+import { existsSync } from 'fs'
+import { resolve, sep } from 'path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
@@ -18,7 +18,8 @@ import {
   CallHomeServer,
   createControlClient,
   createInjector,
-  createLauncher
+  createLauncher,
+  createHarness
 } from '../core/index.js'
 import { createSessionStore } from './session-store.js'
 
@@ -41,25 +42,7 @@ const launcher = createLauncher()
 const callHome = new CallHomeServer({ host: config.callHomeHost, port: config.callHomePort })
 callHome.on('beacon', (appInfo) => store.upsertBeacon(appInfo))
 
-// Resolve once a target with this uuid beacons in (confirming its hook control
-// server is live), or reject on timeout.
-function waitForSession(uuid, timeout) {
-  const existing = store.get(uuid)
-  if (existing && existing.online) return Promise.resolve(existing)
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      callHome.off('beacon', onBeacon)
-      reject(new Error(`Timed out waiting ${timeout}ms for a beacon from ${uuid}`))
-    }, timeout)
-    function onBeacon(info) {
-      if (info.uuid !== uuid) return
-      clearTimeout(timer)
-      callHome.off('beacon', onBeacon)
-      resolve(store.get(uuid))
-    }
-    callHome.on('beacon', onBeacon)
-  })
-}
+const harness = createHarness({ config, injector, launcher, control, callHome, store })
 
 // Result helpers. Everything is returned as pretty JSON text, which is the
 // most legible form for an agent reading tool output.
@@ -456,55 +439,7 @@ server.registerTool(
       timeout: z.number().optional().describe('ms to wait for the beacon (default 30000)')
     }
   },
-  tool(
-    async ({
-      command,
-      args = [],
-      cwd,
-      env,
-      uuid,
-      isolate,
-      userDataDir,
-      waitForBeacon,
-      timeout
-    }) => {
-      let profileDir = userDataDir || null
-      if (!profileDir && isolate) {
-        profileDir = join(config.tmpPath, 'profiles', `${uuid || 'app'}-${Date.now()}`)
-      }
-      const launchArgs = [...args]
-      if (profileDir) {
-        mkdirSync(profileDir, { recursive: true })
-        launchArgs.push(`--user-data-dir=${profileDir}`)
-      }
-
-      const rec = launcher.launch({
-        command,
-        args: launchArgs,
-        cwd: cwd || null,
-        env: env || null,
-        uuid: uuid || null,
-        meta: { profileDir }
-      })
-
-      const shouldWait = uuid && (waitForBeacon ?? true)
-      if (!shouldWait) return { ...rec, waited: false }
-
-      try {
-        const session = await waitForSession(uuid, timeout || 30000)
-        return { ...rec, waited: true, online: true, session }
-      } catch (error) {
-        return {
-          ...rec,
-          waited: true,
-          online: false,
-          beaconTimedOut: true,
-          note: error.message,
-          logTail: launcher.logs(rec.processId, 20)
-        }
-      }
-    }
-  )
+  tool(async (args) => harness.launch({ ...args, timeout: args.timeout || 30000 }))
 )
 
 server.registerTool(
@@ -522,30 +457,9 @@ server.registerTool(
         .describe('delete the launch-time --user-data-dir (default true)')
     }
   },
-  tool(async ({ processId, uuid, cleanupProfile }) => {
-    let id = processId
-    if (!id && uuid) {
-      const rec = launcher.findByUuid(uuid)
-      if (!rec) throw new Error(`No running process for uuid ${uuid}`)
-      id = rec.processId
-    }
-    if (!id) throw new Error('Provide processId or uuid')
-
-    const before = launcher.get(id)
-    const stopped = await launcher.stop(id)
-
-    let profileRemoved = false
-    const profileDir = before && before.meta && before.meta.profileDir
-    if (profileDir && (cleanupProfile ?? true)) {
-      try {
-        rmSync(profileDir, { recursive: true, force: true })
-        profileRemoved = true
-      } catch {
-        profileRemoved = false
-      }
-    }
-    return { ...stopped, profileRemoved }
-  })
+  tool(async ({ processId, uuid, cleanupProfile }) =>
+    harness.stop({ processId, uuid, cleanupProfile: cleanupProfile ?? true })
+  )
 )
 
 server.registerTool(
@@ -578,6 +492,63 @@ server.registerTool(
     processId,
     logs: launcher.logs(processId, lines || 100)
   }))
+)
+
+server.registerTool(
+  'provision',
+  {
+    title: 'Provision target',
+    description:
+      'Inject the hook, launch the app, and wait for it to beacon in, in one step. Returns the uuid, control token, backup path and processId. The asar and its backup are remembered so deprovision can restore the archive. isolate runs with a throwaway --user-data-dir.',
+    inputSchema: {
+      asarPath: z.string().describe('absolute path to the app .asar to inject into'),
+      command: z.string().describe('executable to launch (the app binary)'),
+      args: z.array(z.string()).optional().describe('command arguments'),
+      cwd: z.string().optional().describe('working directory'),
+      env: z.record(z.string(), z.string()).optional().describe('extra environment variables'),
+      uuid: z.string().optional().describe('session uuid to use (generated when omitted)'),
+      customTarget: z
+        .string()
+        .optional()
+        .describe('archive-relative script to inject into, instead of auto-detecting'),
+      isolate: z.boolean().optional().describe('run with a fresh throwaway --user-data-dir'),
+      userDataDir: z.string().optional().describe('explicit --user-data-dir to pass and clean up'),
+      timeout: z.number().optional().describe('ms to wait for the beacon (default 30000)')
+    }
+  },
+  tool(async (args) => {
+    requireAsar(args.asarPath)
+    return harness.provision(args)
+  })
+)
+
+server.registerTool(
+  'deprovision',
+  {
+    title: 'Deprovision target',
+    description:
+      'Tear down a provisioned target: stop the process group, remove its throwaway profile, and restore the asar from the backup provision made. Address by processId or uuid.',
+    inputSchema: {
+      processId: z.string().optional().describe('processId from provision/launch_app'),
+      uuid: z.string().optional().describe('session uuid of a provisioned target'),
+      restoreAsar: z
+        .boolean()
+        .optional()
+        .describe('restore the asar from its backup (default true)'),
+      cleanupProfile: z
+        .boolean()
+        .optional()
+        .describe('delete the launch-time --user-data-dir (default true)')
+    }
+  },
+  tool(async ({ processId, uuid, restoreAsar, cleanupProfile }) =>
+    harness.deprovision({
+      processId,
+      uuid,
+      restoreAsar: restoreAsar ?? true,
+      cleanupProfile: cleanupProfile ?? true
+    })
+  )
 )
 
 // Tear down any launched children on shutdown; they are detached, so without
