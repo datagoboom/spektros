@@ -1,14 +1,12 @@
-import Routes from './routes';
-import { ThemeProvider } from '@emotion/react';
-import { CodeEditorProvider } from './contexts/CodeEditorContext';
-import { ApiProvider } from './contexts/ApiContext';
-import { InjectorProvider } from './contexts/InjectorContext';
-import { AnalysisProvider } from './contexts/AnalysisContext';
-import { SettingsProvider } from './contexts/SettingsContext';
-import { ConnectedAppProvider
-
- } from './contexts/ConnectedAppContext';
-import theme from './theme';
+import Routes from './routes'
+import { ThemeProvider } from '@emotion/react'
+import { CodeEditorProvider } from './contexts/CodeEditorContext'
+import { ApiProvider } from './contexts/ApiContext'
+import { InjectorProvider } from './contexts/InjectorContext'
+import { AnalysisProvider } from './contexts/AnalysisContext'
+import { SettingsProvider } from './contexts/SettingsContext'
+import { ConnectedAppProvider } from './contexts/ConnectedAppContext'
+import theme from './theme'
 const App = () => {
   return (
     <>
@@ -28,7 +26,7 @@ const App = () => {
         </SettingsProvider>
       </ThemeProvider>
     </>
-  );
-};
+  )
+}
 
-export default App;
+export default App

@@ -1,8 +1,8 @@
 export const EnumerateIPC = {
-    name: 'Enumerate IPC Channels',
-    description: 'Discovers and analyzes IPC channels and handlers',
-    process: 'main',
-    code: `
+  name: 'Enumerate IPC Channels',
+  description: 'Discovers and analyzes IPC channels and handlers',
+  process: 'main',
+  code: `
   // Import required modules
   const { ipcMain, ipcRenderer, contextBridge } = require('electron');
   
@@ -217,6 +217,6 @@ export const EnumerateIPC = {
 
   return ipcEnumeration;
   `
-};
+}
 
-export default EnumerateIPC;
+export default EnumerateIPC

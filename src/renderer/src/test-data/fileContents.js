@@ -1,5 +1,5 @@
 export const fileContents = {
-    'package.json': `{
+  'package.json': `{
   "name": "my-project",
   "version": "1.0.0",
   "description": "A sample Node.js project",
@@ -20,7 +20,7 @@ export const fileContents = {
   }
 }`,
 
-    'README.md': `# My Project
+  'README.md': `# My Project
 
 This is a sample Node.js project demonstrating a typical project structure.
 
@@ -48,7 +48,7 @@ This is a sample Node.js project demonstrating a typical project structure.
    npm test
    \`\`\``,
 
-    'src/index.js': `const express = require('express');
+  'src/index.js': `const express = require('express');
 const { PORT } = require('./utils/constants');
 const { setupMiddleware } = require('./utils/helpers');
 
@@ -67,7 +67,7 @@ app.listen(PORT, () => {
   console.log(\`Server running on port \${PORT}\`);
 });`,
 
-    'src/utils/helpers.js': `/**
+  'src/utils/helpers.js': `/**
  * Sets up common middleware for the Express application
  * @param {import('express').Application} app - Express application instance
  */
@@ -86,7 +86,7 @@ exports.formatDate = (date) => {
   return date.toISOString();
 };`,
 
-    'src/utils/constants.js': `// Server configuration
+  'src/utils/constants.js': `// Server configuration
 exports.PORT = process.env.PORT || 3000;
 
 // API endpoints
@@ -103,7 +103,7 @@ exports.ERROR_MESSAGES = {
   SERVER_ERROR: 'Internal server error'
 };`,
 
-    'src/components/Button.jsx': `import React from 'react';
+  'src/components/Button.jsx': `import React from 'react';
 import PropTypes from 'prop-types';
 
 const Button = ({ 
@@ -146,7 +146,7 @@ Button.propTypes = {
 
 export default Button;`,
 
-    'src/components/Card.jsx': `import React from 'react';
+  'src/components/Card.jsx': `import React from 'react';
 import PropTypes from 'prop-types';
 
 const Card = ({ 
@@ -183,7 +183,7 @@ Card.propTypes = {
 
 export default Card;`,
 
-    'tests/index.test.js': `const request = require('supertest');
+  'tests/index.test.js': `const request = require('supertest');
 const app = require('../src/index');
 
 describe('API Endpoints', () => {
@@ -203,7 +203,7 @@ describe('API Endpoints', () => {
   });
 });`,
 
-    '.gitignore': `# Dependencies
+  '.gitignore': `# Dependencies
 node_modules/
 npm-debug.log
 yarn-debug.log
@@ -228,7 +228,7 @@ build/
 .DS_Store
 Thumbs.db`,
 
-    '.env': `# Server Configuration
+  '.env': `# Server Configuration
 PORT=3000
 NODE_ENV=development
 
@@ -242,4 +242,4 @@ DB_PASSWORD=secret
 # JWT Configuration
 JWT_SECRET=your-secret-key
 JWT_EXPIRES_IN=24h`
-}; 
+}

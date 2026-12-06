@@ -1,8 +1,9 @@
 export const GetLocalStorage = {
-    name: 'Dump All Storage',
-    description: 'Extracts and formats all storage contents (localStorage, sessionStorage, IndexedDB)',
-    process: 'renderer',
-    code: `
+  name: 'Dump All Storage',
+  description:
+    'Extracts and formats all storage contents (localStorage, sessionStorage, IndexedDB)',
+  process: 'renderer',
+  code: `
   // Dump all storage contents
   const storageDump = {
     timestamp: new Date().toISOString(),
@@ -113,6 +114,6 @@ export const GetLocalStorage = {
 
   return storageDump;
   `
-};
+}
 
-export default GetLocalStorage;
+export default GetLocalStorage

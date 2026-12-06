@@ -1,8 +1,8 @@
-import React, { useMemo } from 'react';
-import { useInjector } from '../contexts/InjectorContext';
-import { useCodeEditor } from '../contexts/CodeEditorContext';
-import { useApi } from '../contexts/ApiContext';
-import { useHistory } from '../contexts/HistoryContext';
+import React, { useMemo } from 'react'
+import { useInjector } from '../contexts/InjectorContext'
+import { useCodeEditor } from '../contexts/CodeEditorContext'
+import { useApi } from '../contexts/ApiContext'
+import { useHistory } from '../contexts/HistoryContext'
 import {
   Box,
   Typography,
@@ -14,8 +14,8 @@ import {
   TableRow,
   Paper,
   Chip,
-  Stack,
-} from '@mui/material';
+  Stack
+} from '@mui/material'
 import {
   Code as CodeIcon,
   Security as SecurityIcon,
@@ -24,40 +24,23 @@ import {
   Terminal as TerminalIcon,
   Cookie as CookieIcon,
   Message as MessageIcon,
-  Navigation as NavigationIcon,
-} from '@mui/icons-material';
+  Navigation as NavigationIcon
+} from '@mui/icons-material'
 
 const History = () => {
-  const { 
-    consoleOutput,
-    ipcTraffic,
-    cookiesData,
-    selectedApp,
-    asarPath,
-    selectedPayload,
-  } = useInjector();
+  const { consoleOutput, ipcTraffic, cookiesData, selectedApp, asarPath, selectedPayload } =
+    useInjector()
 
-  const {
-    getUnsavedFiles,
-    getAllTrackedFiles,
-    getFileState,
-    getFocusedFilePath,
-    FILE_STATE,
-  } = useCodeEditor();
+  const { getUnsavedFiles, getAllTrackedFiles, getFileState, getFocusedFilePath, FILE_STATE } =
+    useCodeEditor()
 
-  const {
-    currentAsarInfo,
-  } = useApi();
+  const { currentAsarInfo } = useApi()
 
-  const {
-    getBrowserHistory,
-  } = useHistory();
+  const { getBrowserHistory } = useHistory()
 
-  
   const activityLog = useMemo(() => {
-    const activities = [];
-    
-    
+    const activities = []
+
     consoleOutput.forEach((cmd, index) => {
       activities.push({
         id: `console-${index}`,
@@ -65,11 +48,10 @@ const History = () => {
         action: cmd.command || 'Command executed',
         context: 'Injection',
         icon: <TerminalIcon />,
-        status: cmd.status || 'completed',
-      });
-    });
+        status: cmd.status || 'completed'
+      })
+    })
 
-    
     ipcTraffic.forEach((msg, index) => {
       activities.push({
         id: `ipc-${index}`,
@@ -77,26 +59,24 @@ const History = () => {
         action: `IPC ${msg.type.replace('ipc_', '')} on ${msg.channel}`,
         context: 'Injection',
         icon: <MessageIcon />,
-        status: 'info',
-      });
-    });
+        status: 'info'
+      })
+    })
 
-    
-    const trackedFiles = getAllTrackedFiles();
+    const trackedFiles = getAllTrackedFiles()
     trackedFiles.forEach((file, index) => {
-      const state = getFileState(file);
+      const state = getFileState(file)
       activities.push({
         id: `file-${index}`,
         timestamp: new Date(),
         action: `Working on ${file.split('/').pop()}`,
         context: 'Analysis',
         icon: state === FILE_STATE.UNSAVED ? <EditIcon /> : <SaveIcon />,
-        status: state === FILE_STATE.UNSAVED ? 'warning' : 'success',
-      });
-    });
+        status: state === FILE_STATE.UNSAVED ? 'warning' : 'success'
+      })
+    })
 
-    
-    const browserHistory = getBrowserHistory();
+    const browserHistory = getBrowserHistory()
     browserHistory.forEach((page, index) => {
       activities.push({
         id: `nav-${index}`,
@@ -104,11 +84,10 @@ const History = () => {
         action: `Navigated to ${page}`,
         context: 'Navigation',
         icon: <NavigationIcon />,
-        status: 'info',
-      });
-    });
+        status: 'info'
+      })
+    })
 
-    
     if (cookiesData && cookiesData.cookies) {
       activities.push({
         id: 'cookies',
@@ -116,11 +95,10 @@ const History = () => {
         action: `Captured ${cookiesData.cookies.length} cookies`,
         context: 'Injection',
         icon: <CookieIcon />,
-        status: 'success',
-      });
+        status: 'success'
+      })
     }
 
-    
     if (currentAsarInfo) {
       activities.push({
         id: 'asar-analysis',
@@ -128,11 +106,10 @@ const History = () => {
         action: `Analyzed ${currentAsarInfo.originalPath.split('/').pop()}`,
         context: 'Analysis',
         icon: <CodeIcon />,
-        status: 'success',
-      });
+        status: 'success'
+      })
     }
 
-    
     if (asarPath) {
       activities.push({
         id: 'injection-setup',
@@ -140,64 +117,63 @@ const History = () => {
         action: `Setup injection for ${asarPath.split('/').pop()}`,
         context: 'Injection',
         icon: <SecurityIcon />,
-        status: 'success',
-      });
+        status: 'success'
+      })
     }
 
-    
-    return activities
-      .sort((a, b) => b.timestamp - a.timestamp)
-      .slice(0, 50);
+    return activities.sort((a, b) => b.timestamp - a.timestamp).slice(0, 50)
   }, [
-    consoleOutput, 
-    ipcTraffic, 
-    cookiesData, 
-    getAllTrackedFiles, 
-    getFileState, 
-    getBrowserHistory, 
-    currentAsarInfo, 
+    consoleOutput,
+    ipcTraffic,
+    cookiesData,
+    getAllTrackedFiles,
+    getFileState,
+    getBrowserHistory,
+    currentAsarInfo,
     asarPath,
     FILE_STATE
-  ]);
+  ])
 
   const getContextColor = (context) => {
     switch (context) {
       case 'Analysis':
-        return 'primary';
+        return 'primary'
       case 'Injection':
-        return 'secondary';
+        return 'secondary'
       case 'Navigation':
-        return 'default';
+        return 'default'
       default:
-        return 'default';
+        return 'default'
     }
-  };
+  }
 
   const getStatusColor = (status) => {
     switch (status) {
       case 'success':
       case 'completed':
-        return 'success';
+        return 'success'
       case 'error':
-        return 'error';
+        return 'error'
       case 'warning':
       case 'pending':
-        return 'warning';
+        return 'warning'
       default:
-        return 'info';
+        return 'info'
     }
-  };
+  }
 
   return (
-    <Box sx={{ 
-      width: 'calc(100vw - 128px)',
-      height: 'calc(100vh - 128px)',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      p: 3,
-      overflow: 'hidden'
-    }}>
+    <Box
+      sx={{
+        width: 'calc(100vw - 128px)',
+        height: 'calc(100vh - 128px)',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        p: 3,
+        overflow: 'hidden'
+      }}
+    >
       {}
       <Box sx={{ mb: 3, textAlign: 'center' }}>
         <Typography variant="h4" gutterBottom>
@@ -209,13 +185,15 @@ const History = () => {
       </Box>
 
       {}
-      <Paper sx={{ 
-        width: '100%', 
-        maxWidth: 1200,
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column'
-      }}>
+      <Paper
+        sx={{
+          width: '100%',
+          maxWidth: 1200,
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column'
+        }}
+      >
         <TableContainer sx={{ flexGrow: 1 }}>
           <Table stickyHeader>
             <TableHead>
@@ -237,13 +215,11 @@ const History = () => {
                   <TableCell>
                     <Stack direction="row" alignItems="center" spacing={1}>
                       {activity.icon}
-                      <Typography variant="body2">
-                        {activity.action}
-                      </Typography>
+                      <Typography variant="body2">{activity.action}</Typography>
                     </Stack>
                   </TableCell>
                   <TableCell>
-                    <Chip 
+                    <Chip
                       label={activity.context}
                       color={getContextColor(activity.context)}
                       size="small"
@@ -251,7 +227,7 @@ const History = () => {
                     />
                   </TableCell>
                   <TableCell>
-                    <Chip 
+                    <Chip
                       label={activity.status}
                       color={getStatusColor(activity.status)}
                       size="small"
@@ -273,7 +249,7 @@ const History = () => {
         </TableContainer>
       </Paper>
     </Box>
-  );
-};
+  )
+}
 
-export default History;
+export default History

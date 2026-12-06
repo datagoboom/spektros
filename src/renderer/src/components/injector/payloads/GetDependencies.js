@@ -181,6 +181,6 @@ export const GetDependencies = {
       return dependencyScan;
   })();
   `
-};
+}
 
-export default GetDependencies;
+export default GetDependencies

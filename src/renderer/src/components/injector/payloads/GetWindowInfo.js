@@ -1,8 +1,8 @@
 export const GetWindowInfo = {
-    name: 'Get Window Info',
-    description: 'Dumps information about Electron windows and browser context',
-    process: 'renderer',
-    code: `
+  name: 'Get Window Info',
+  description: 'Dumps information about Electron windows and browser context',
+  process: 'renderer',
+  code: `
   // Get comprehensive window and context information
   // Context variables available: location, document, localStorage, sessionStorage, navigator
   const windowInfo = {
@@ -93,6 +93,6 @@ export const GetWindowInfo = {
   
   return windowInfo;
   `
-  };
+}
 
-  export default GetWindowInfo;
+export default GetWindowInfo

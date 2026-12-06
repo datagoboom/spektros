@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { 
-  Container, 
-  Box, 
-  TextField, 
-  Button, 
-  Typography, 
-  Alert, 
+import React, { useCallback, useEffect, useState } from 'react'
+import {
+  Container,
+  Box,
+  TextField,
+  Button,
+  Typography,
+  Alert,
   Snackbar,
   Card,
   CardContent,
@@ -27,10 +27,10 @@ import {
   DialogActions,
   FormControlLabel,
   Switch
-} from '@mui/material';
-import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { 
-  FolderOpen as FolderIcon, 
+} from '@mui/material'
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
+import {
+  FolderOpen as FolderIcon,
   PlayArrow as InjectIcon,
   CheckCircle as CheckIcon,
   Error as ErrorIcon,
@@ -39,30 +39,29 @@ import {
   Wifi as WifiIcon,
   WifiOff as WifiOffIcon,
   Pending as PendingIcon
-} from '@mui/icons-material';
-import { useTheme } from '../theme';
-import AppInfo from '../components/injector/AppInfo';
-import Cookies from '../components/injector/Cookies';
-import IPCMonitor from '../components/injector/IPCMonitor';
-import { useInjector } from '../contexts/InjectorContext';
-import { useSettings } from '../contexts/SettingsContext';
-import { useConnectedApps } from '../contexts/ConnectedAppContext';
-import { 
-  DevToolsControl, 
-  GetProcessInfo, 
-  GetAppInfo, 
-  GetGlobalVariables, 
-  GetReduxState, 
-  GetWindowInfo, 
-  GetLocalStorage, 
-  EnumerateIPC, 
-  GetDependencies, 
-  GetCSP 
-} from '../components/injector/payloads';
-import { useApi } from '../contexts/ApiContext';
-import { v4 as uuidv4 } from 'uuid';
-import TerminalPanel from '../components/injector/TerminalPanel';
-
+} from '@mui/icons-material'
+import { useTheme } from '../theme'
+import AppInfo from '../components/injector/AppInfo'
+import Cookies from '../components/injector/Cookies'
+import IPCMonitor from '../components/injector/IPCMonitor'
+import { useInjector } from '../contexts/InjectorContext'
+import { useSettings } from '../contexts/SettingsContext'
+import { useConnectedApps } from '../contexts/ConnectedAppContext'
+import {
+  DevToolsControl,
+  GetProcessInfo,
+  GetAppInfo,
+  GetGlobalVariables,
+  GetReduxState,
+  GetWindowInfo,
+  GetLocalStorage,
+  EnumerateIPC,
+  GetDependencies,
+  GetCSP
+} from '../components/injector/payloads'
+import { useApi } from '../contexts/ApiContext'
+import { v4 as uuidv4 } from 'uuid'
+import TerminalPanel from '../components/injector/TerminalPanel'
 
 const payloads = [
   DevToolsControl,
@@ -75,34 +74,43 @@ const payloads = [
   EnumerateIPC,
   GetDependencies,
   GetCSP
-];
+]
 
 export default function Injector() {
-  const theme = useTheme();
-  const { settings } = useSettings();
-  const backgroundColor = settings.themeType === 'light' ? theme.palette.background.paper : theme.palette.color.black;
-  
-  
+  const theme = useTheme()
+  const { settings } = useSettings()
+  const backgroundColor =
+    settings.themeType === 'light' ? theme.palette.background.paper : theme.palette.color.black
+
   const {
-    
-    asarPath, setAsarPath,
-    selectedPayload, setSelectedPayload,
-    injectionStatus, setInjectionStatus,
-    isInjecting, setIsInjecting,
-    isSetupComplete, setIsSetupComplete,
-    setupStatus, setSetupStatus,
-    consoleInput, setConsoleInput,
-    consoleOutput, setConsoleOutput,
-    consoleHistory, setConsoleHistory,
-    consoleHistoryIndex, setConsoleHistoryIndex,
-    selectedProcess, setSelectedProcess,
-    
+    asarPath,
+    setAsarPath,
+    selectedPayload,
+    setSelectedPayload,
+    injectionStatus,
+    setInjectionStatus,
+    isInjecting,
+    setIsInjecting,
+    isSetupComplete,
+    setIsSetupComplete,
+    setupStatus,
+    setSetupStatus,
+    consoleInput,
+    setConsoleInput,
+    consoleOutput,
+    setConsoleOutput,
+    consoleHistory,
+    setConsoleHistory,
+    consoleHistoryIndex,
+    setConsoleHistoryIndex,
+    selectedProcess,
+    setSelectedProcess,
+
     clearInjectionStatus,
     clearAsarPath,
-    clearAll,
-  } = useInjector();
+    clearAll
+  } = useInjector()
 
-  
   const {
     apps,
     isListening,
@@ -113,21 +121,17 @@ export default function Injector() {
     getOnlineApps,
     getOfflineApps,
     isAppOnline,
-    clearApps,
-  } = useConnectedApps();
+    clearApps
+  } = useConnectedApps()
 
-  const { 
-    injectHook,
-    openFileDialog
-  } = useApi();
+  const { injectHook, openFileDialog } = useApi()
 
-  
-  const [isSetupLoading, setIsSetupLoading] = React.useState(false);
-  const [activeJobs, setActiveJobs] = React.useState(new Map());
-  const [resetKey, setResetKey] = React.useState(0);
-  const [preparedPayloadPath, setPreparedPayloadPath] = useState(null);
-  const [showAdvancedConfig, setShowAdvancedConfig] = useState(false);
-  const [asarUuid, setAsarUuid] = useState(null);
+  const [isSetupLoading, setIsSetupLoading] = React.useState(false)
+  const [activeJobs, setActiveJobs] = React.useState(new Map())
+  const [resetKey, setResetKey] = React.useState(0)
+  const [preparedPayloadPath, setPreparedPayloadPath] = useState(null)
+  const [showAdvancedConfig, setShowAdvancedConfig] = useState(false)
+  const [asarUuid, setAsarUuid] = useState(null)
   const [asarConfig, setAsarConfig] = useState({
     debugPort: 10100,
     debugHost: '127.0.0.1',
@@ -136,139 +140,132 @@ export default function Injector() {
     callHomeInterval: 5000,
     jobTimeout: 10000,
     enableCallHome: true
-  });
-  const [showConfigModal, setShowConfigModal] = useState(false);
-  const [pendingConfig, setPendingConfig] = useState(asarConfig);
-  const [useCustomTargetPath, setUseCustomTargetPath] = useState(false);
-  const [customTargetPath, setCustomTargetPath] = useState(null);
-  const [selectedApp, setSelectedApp] = useState(null);
+  })
+  const [showConfigModal, setShowConfigModal] = useState(false)
+  const [pendingConfig, setPendingConfig] = useState(asarConfig)
+  const [useCustomTargetPath, setUseCustomTargetPath] = useState(false)
+  const [customTargetPath, setCustomTargetPath] = useState(null)
+  const [selectedApp, setSelectedApp] = useState(null)
 
-  
   const handlePayloadSelect = (event) => {
-    setSelectedPayload(event.target.value);
-  };
+    setSelectedPayload(event.target.value)
+  }
 
-  
   const handleSelectAsar = useCallback(async () => {
     try {
-      console.log('🔄 Opening ASAR file dialog...');
-      const result = await openFileDialog();
+      console.log('🔄 Opening ASAR file dialog...')
+      const result = await openFileDialog()
 
-      console.log('[INJECTOR] File dialog result:', result);
+      console.log('[INJECTOR] File dialog result:', result)
       if (result && result.success && result.filePath) {
-        console.log('✅ Selected ASAR file:', result.filePath);
-        setAsarPath(result.filePath);
-        setIsSetupComplete(false); 
-        setSetupStatus(null);
-        setAsarUuid(uuidv4());
-        
-        const nextPort = getNextAvailablePort(10100);
-        setAsarConfig(prev => ({
+        console.log('✅ Selected ASAR file:', result.filePath)
+        setAsarPath(result.filePath)
+        setIsSetupComplete(false)
+        setSetupStatus(null)
+        setAsarUuid(uuidv4())
+
+        const nextPort = getNextAvailablePort(10100)
+        setAsarConfig((prev) => ({
           ...prev,
           debugPort: nextPort
-        }));
+        }))
       }
     } catch (error) {
-      console.error('❌ Failed to select ASAR file:', error);
+      console.error('❌ Failed to select ASAR file:', error)
       setSetupStatus({
         type: 'error',
         message: `Failed to select ASAR file: ${error.message}`
-      });
+      })
     }
-  }, [setAsarPath, setIsSetupComplete, setSetupStatus]);
+  }, [setAsarPath, setIsSetupComplete, setSetupStatus])
 
-  
   const handleInjectHook = async () => {
     if (!asarPath || !asarUuid) {
       setSetupStatus({
         type: 'error',
         message: 'Please select an ASAR file.'
-      });
-      return;
+      })
+      return
     }
 
-    
     if (useCustomTargetPath && !customTargetPath) {
       setSetupStatus({
         type: 'error',
         message: 'Please specify a custom target path.'
-      });
-      return;
+      })
+      return
     }
 
     try {
-      setIsSetupLoading(true);
-      setSetupStatus(null);
+      setIsSetupLoading(true)
+      setSetupStatus(null)
       const config = {
         asarPath,
         uuid: asarUuid,
         ...asarConfig
-      };
+      }
 
-      const result = await injectHook(config, useCustomTargetPath ? customTargetPath : null);
+      const result = await injectHook(config, useCustomTargetPath ? customTargetPath : null)
 
       if (result.success) {
-        setIsSetupComplete(true);
+        setIsSetupComplete(true)
         setSetupStatus({
           type: 'success',
           message: `Setup completed! Hook payload injected.`
-        });
-        setTimeout(() => setSetupStatus(null), 3000);
-        setAsarPath(''); 
+        })
+        setTimeout(() => setSetupStatus(null), 3000)
+        setAsarPath('')
       } else {
-        throw new Error(result.error || 'Injection failed');
+        throw new Error(result.error || 'Injection failed')
       }
     } catch (error) {
       setSetupStatus({
         type: 'error',
         message: error.message
-      });
-      setIsSetupComplete(false);
+      })
+      setIsSetupComplete(false)
     } finally {
-      setIsSetupLoading(false);
+      setIsSetupLoading(false)
     }
-  };
+  }
 
-  
   useEffect(() => {
-    const savedHistory = localStorage.getItem('consoleHistory');
+    const savedHistory = localStorage.getItem('consoleHistory')
     if (savedHistory) {
       try {
-        setConsoleHistory(JSON.parse(savedHistory));
+        setConsoleHistory(JSON.parse(savedHistory))
       } catch (error) {
-        console.error('Failed to load console history:', error);
+        console.error('Failed to load console history:', error)
       }
     }
-  }, [setConsoleHistory]);
+  }, [setConsoleHistory])
 
-  
   const openConfigModal = () => {
     setPendingConfig({
       ...asarConfig,
       debugPort: getNextAvailablePort(10100)
-    });
-    setShowConfigModal(true);
-  };
+    })
+    setShowConfigModal(true)
+  }
   const handleConfigFieldChange = (key, value) => {
-    setPendingConfig(prev => ({ ...prev, [key]: value }));
-  };
+    setPendingConfig((prev) => ({ ...prev, [key]: value }))
+  }
   const handleConfigSave = () => {
-    setAsarConfig(pendingConfig);
-    setShowConfigModal(false);
-  };
+    setAsarConfig(pendingConfig)
+    setShowConfigModal(false)
+  }
   const handleConfigCancel = () => {
-    setShowConfigModal(false);
-  };
+    setShowConfigModal(false)
+  }
 
-  
   const getNextAvailablePort = (startPort = 10100) => {
-    const usedPorts = new Set(apps.map(app => app.debugPort || app.port));
-    let port = startPort;
+    const usedPorts = new Set(apps.map((app) => app.debugPort || app.port))
+    let port = startPort
     while (usedPorts.has(port)) {
-      port++;
+      port++
     }
-    return port;
-  };
+    return port
+  }
 
   return (
     <Container
@@ -280,26 +277,29 @@ export default function Injector() {
         flexDirection: 'column',
         height: '100vh',
         width: '100%',
-        backgroundColor: theme.palette.background.default,
+        backgroundColor: theme.palette.background.default
       }}
       key={resetKey}
     >
       <PanelGroup direction="horizontal">
         <Panel minSize={30}>
-          <Box sx={{ 
-            height: '100%', 
-            display: 'flex', 
-            flexDirection: 'column',
-            backgroundColor: theme.palette.background.paper,
-          }}>
+          <Box
+            sx={{
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              backgroundColor: theme.palette.background.paper
+            }}
+          >
             {}
-            <Box sx={{ 
-              p: 2, 
-              borderBottom: 1, 
-              borderColor: theme.palette.background.nav,
-              backgroundColor: theme.palette.background.content,
-            }}>
-              
+            <Box
+              sx={{
+                p: 2,
+                borderBottom: 1,
+                borderColor: theme.palette.background.nav,
+                backgroundColor: theme.palette.background.content
+              }}
+            >
               {}
               <Card sx={{ mb: 2, backgroundColor: theme.palette.background.default }}>
                 <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
@@ -313,12 +313,12 @@ export default function Injector() {
                       placeholder="No ASAR file selected"
                       value={asarPath}
                       InputProps={{
-                        readOnly: true,
+                        readOnly: true
                       }}
                       sx={{
                         '& .MuiOutlinedInput-root': {
-                          backgroundColor: theme.palette.background.paper,
-                        },
+                          backgroundColor: theme.palette.background.paper
+                        }
                       }}
                     />
                     <Button
@@ -342,7 +342,11 @@ export default function Injector() {
                   fullWidth
                   sx={{ mb: 2 }}
                 >
-                  {isSetupLoading ? 'Injecting...' : isSetupComplete ? 'Hook Injected' : 'Inject Hook'}
+                  {isSetupLoading
+                    ? 'Injecting...'
+                    : isSetupComplete
+                      ? 'Hook Injected'
+                      : 'Inject Hook'}
                 </Button>
                 <Button
                   variant="outlined"
@@ -360,8 +364,8 @@ export default function Injector() {
                   color="error"
                   size="small"
                   onClick={() => {
-                    clearAll();
-                    setResetKey(prev => prev + 1);
+                    clearAll()
+                    setResetKey((prev) => prev + 1)
                   }}
                   sx={{ mb: 2 }}
                 >
@@ -372,7 +376,14 @@ export default function Injector() {
               {}
               <Card sx={{ mb: 2, backgroundColor: theme.palette.background.default }}>
                 <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      mb: 1
+                    }}
+                  >
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                       <Typography variant="subtitle2" sx={{ color: theme.palette.text.primary }}>
                         Hooked Apps
@@ -391,9 +402,9 @@ export default function Injector() {
                     <Select
                       value={selectedApp?.uuid || ''}
                       label="Select Hooked App"
-                      onChange={e => {
-                        const app = apps.find(a => a.uuid === e.target.value);
-                        setSelectedApp(app || null);
+                      onChange={(e) => {
+                        const app = apps.find((a) => a.uuid === e.target.value)
+                        setSelectedApp(app || null)
                       }}
                       displayEmpty
                       sx={{ backgroundColor: theme.palette.background.paper }}
@@ -403,7 +414,7 @@ export default function Injector() {
                           <em>No hooked apps found</em>
                         </MenuItem>
                       )}
-                      {apps.map(app => (
+                      {apps.map((app) => (
                         <MenuItem key={app.uuid} value={app.uuid}>
                           {app.name} ({app.uuid.substring(0, 5)} - {app.ip}:{app.port})
                         </MenuItem>
@@ -415,14 +426,16 @@ export default function Injector() {
             </Box>
 
             {}
-            <Box sx={{ 
-              flexGrow: 1, 
-              display: 'flex',
-              flexDirection: 'column',
-              p: 2,
-              backgroundColor: theme.palette.background.default,
-              minHeight: 0,
-            }}>
+            <Box
+              sx={{
+                flexGrow: 1,
+                display: 'flex',
+                flexDirection: 'column',
+                p: 2,
+                backgroundColor: theme.palette.background.default,
+                minHeight: 0
+              }}
+            >
               <TerminalPanel
                 payloads={payloads}
                 selectedPayload={selectedPayload}
@@ -445,20 +458,24 @@ export default function Injector() {
           </Box>
         </Panel>
 
-        <PanelResizeHandle style={{
-          width: 10,
-          backgroundColor: theme.palette.background.nav,
-        }}/>
+        <PanelResizeHandle
+          style={{
+            width: 10,
+            backgroundColor: theme.palette.background.nav
+          }}
+        />
 
         <Panel minSize={70}>
-          <Box sx={{ 
-            height: '100%', 
-            backgroundColor: theme.palette.background.paper,
-            p: 2,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 2
-          }}>
+          <Box
+            sx={{
+              height: '100%',
+              backgroundColor: theme.palette.background.paper,
+              p: 2,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2
+            }}
+          >
             <Typography variant="h6" sx={{ color: theme.palette.text.primary }}>
               Status
             </Typography>
@@ -476,13 +493,17 @@ export default function Injector() {
                     <Panel defaultSize={30} minSize={20} maxSize={30}>
                       <AppInfo appConfig={selectedApp} />
                     </Panel>
-                    <PanelResizeHandle style={{ height: 10, backgroundColor: theme.palette.background.nav }} />
+                    <PanelResizeHandle
+                      style={{ height: 10, backgroundColor: theme.palette.background.nav }}
+                    />
                     <Panel minSize={20}>
                       <Cookies appConfig={selectedApp} />
                     </Panel>
                   </PanelGroup>
                 </Panel>
-                <PanelResizeHandle style={{ width: 10, backgroundColor: theme.palette.background.nav }} />
+                <PanelResizeHandle
+                  style={{ width: 10, backgroundColor: theme.palette.background.nav }}
+                />
                 {}
                 <Panel minSize={20}>
                   <IPCMonitor appConfig={selectedApp} />
@@ -499,8 +520,8 @@ export default function Injector() {
         onClose={() => setInjectionStatus(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >
-        <Alert 
-          onClose={() => setInjectionStatus(null)} 
+        <Alert
+          onClose={() => setInjectionStatus(null)}
           severity={injectionStatus?.type || 'info'}
           sx={{ width: '100%' }}
         >
@@ -513,15 +534,23 @@ export default function Injector() {
         <DialogTitle>Configure Injection Parameters</DialogTitle>
         <DialogContent>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 350, mt: 1 }}>
-            <Container sx={{ 
-              display: 'flex', 
-              flexDirection: 'row', 
-              gap: 2, 
-              alignItems: 'center', 
-            }}>
-              <Typography 
-                variant="subtitle1" 
-                sx={{ color: theme.palette.text.primary, display: 'flex', alignItems: 'center', mb: 0, padding: 0}}
+            <Container
+              sx={{
+                display: 'flex',
+                flexDirection: 'row',
+                gap: 2,
+                alignItems: 'center'
+              }}
+            >
+              <Typography
+                variant="subtitle1"
+                sx={{
+                  color: theme.palette.text.primary,
+                  display: 'flex',
+                  alignItems: 'center',
+                  mb: 0,
+                  padding: 0
+                }}
               >
                 Use Custom Target Path
               </Typography>
@@ -532,11 +561,11 @@ export default function Injector() {
                 sx={{ mb: 0 }}
               />
             </Container>
-            { useCustomTargetPath && (
+            {useCustomTargetPath && (
               <TextField
                 label="Custom Target Path"
                 value={customTargetPath || ''}
-                onChange={e => setCustomTargetPath(e.target.value)}
+                onChange={(e) => setCustomTargetPath(e.target.value)}
                 fullWidth
               />
             )}
@@ -544,47 +573,55 @@ export default function Injector() {
               label="Debug Port"
               type="number"
               value={pendingConfig.debugPort}
-              onChange={e => handleConfigFieldChange('debugPort', parseInt(e.target.value) || 10100)}
+              onChange={(e) =>
+                handleConfigFieldChange('debugPort', parseInt(e.target.value) || 10100)
+              }
               fullWidth
             />
             <TextField
               label="Debug Host"
               value={pendingConfig.debugHost}
-              onChange={e => handleConfigFieldChange('debugHost', e.target.value)}
+              onChange={(e) => handleConfigFieldChange('debugHost', e.target.value)}
               fullWidth
             />
             <TextField
               label="Call Home Host"
               value={pendingConfig.callHomeHost}
-              onChange={e => handleConfigFieldChange('callHomeHost', e.target.value)}
+              onChange={(e) => handleConfigFieldChange('callHomeHost', e.target.value)}
               fullWidth
             />
             <TextField
               label="Call Home Port"
               type="number"
               value={pendingConfig.callHomePort}
-              onChange={e => handleConfigFieldChange('callHomePort', parseInt(e.target.value) || 5666)}
+              onChange={(e) =>
+                handleConfigFieldChange('callHomePort', parseInt(e.target.value) || 5666)
+              }
               fullWidth
             />
             <TextField
               label="Call Home Interval (ms)"
               type="number"
               value={pendingConfig.callHomeInterval}
-              onChange={e => handleConfigFieldChange('callHomeInterval', parseInt(e.target.value) || 60000)}
+              onChange={(e) =>
+                handleConfigFieldChange('callHomeInterval', parseInt(e.target.value) || 60000)
+              }
               fullWidth
             />
             <TextField
               label="Job Timeout (ms)"
               type="number"
               value={pendingConfig.jobTimeout}
-              onChange={e => handleConfigFieldChange('jobTimeout', parseInt(e.target.value) || 10000)}
+              onChange={(e) =>
+                handleConfigFieldChange('jobTimeout', parseInt(e.target.value) || 10000)
+              }
               fullWidth
             />
             <FormControlLabel
               control={
                 <Switch
                   checked={!!pendingConfig.enableCallHome}
-                  onChange={e => handleConfigFieldChange('enableCallHome', e.target.checked)}
+                  onChange={(e) => handleConfigFieldChange('enableCallHome', e.target.checked)}
                 />
               }
               label="Enable Call Home"
@@ -592,10 +629,14 @@ export default function Injector() {
           </Box>
         </DialogContent>
         <DialogActions>
-          <Button onClick={handleConfigCancel} color="secondary">Cancel</Button>
-          <Button onClick={handleConfigSave} color="primary" variant="contained">Save</Button>
+          <Button onClick={handleConfigCancel} color="secondary">
+            Cancel
+          </Button>
+          <Button onClick={handleConfigSave} color="primary" variant="contained">
+            Save
+          </Button>
         </DialogActions>
       </Dialog>
     </Container>
-  );
+  )
 }

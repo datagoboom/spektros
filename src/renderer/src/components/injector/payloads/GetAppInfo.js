@@ -1,8 +1,8 @@
 export const GetAppInfo = {
-    name: 'Get Electron App Info',
-    description: 'Extracts detailed Electron application information',
-    process: 'main',
-    code: `
+  name: 'Get Electron App Info',
+  description: 'Extracts detailed Electron application information',
+  process: 'main',
+  code: `
   // Get Electron app information
   // Context variables available: app, BrowserWindow, windows, versions, platform
   if (!app) {
@@ -51,6 +51,6 @@ export const GetAppInfo = {
   
   return appInfo;
   `
-  };
+}
 
-  export default GetAppInfo;
+export default GetAppInfo

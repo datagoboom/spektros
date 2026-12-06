@@ -1,8 +1,8 @@
 export const GetCSP = {
-    name: 'Get CSP',
-    description: 'Scans for Content Security Policy settings and security headers',
-    process: 'renderer',
-    code: `
+  name: 'Get CSP',
+  description: 'Scans for Content Security Policy settings and security headers',
+  process: 'renderer',
+  code: `
   const cspScan = {
     timestamp: new Date().toISOString(),
     headers: {
@@ -135,6 +135,6 @@ export const GetCSP = {
 
   return cspScan;
   `
-};
+}
 
-export default GetCSP; 
+export default GetCSP

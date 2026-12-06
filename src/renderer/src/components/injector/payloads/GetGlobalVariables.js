@@ -1,8 +1,8 @@
 export const GetGlobalVariables = {
-    name: 'Get Global Variables',
-    description: 'Finds and displays variables in both main and renderer processes',
-    process: 'main',
-    code: `
+  name: 'Get Global Variables',
+  description: 'Finds and displays variables in both main and renderer processes',
+  process: 'main',
+  code: `
   // Find and display variables in both processes
   const variables = {
     timestamp: new Date().toISOString(),
@@ -202,6 +202,6 @@ export const GetGlobalVariables = {
 
   return variables;
   `
-};
+}
 
-export default GetGlobalVariables;
+export default GetGlobalVariables

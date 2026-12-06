@@ -1,8 +1,8 @@
 export const DevToolsControl = {
-    name: 'DevTools Control',
-    description: 'Install DevTools control function with various commands',
-    process: 'main',
-    code: `
+  name: 'DevTools Control',
+  description: 'Install DevTools control function with various commands',
+  process: 'main',
+  code: `
   // Plant DevTools control function
   try {
     // Skip if already installed
@@ -398,6 +398,6 @@ export const DevToolsControl = {
     };
   }
   `
-  };
+}
 
-  export default DevToolsControl;
+export default DevToolsControl

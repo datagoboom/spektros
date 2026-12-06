@@ -1,15 +1,15 @@
-import React from 'react';
-import { AppBar, Toolbar, Box } from '@mui/material';
-import { useTheme } from '../../theme';
+import React from 'react'
+import { AppBar, Toolbar, Box } from '@mui/material'
+import { useTheme } from '../../theme'
 
 export default function UtilityBar({ children }) {
-  const theme = useTheme();
-  
+  const theme = useTheme()
+
   return (
-    <AppBar 
-      position="static" 
+    <AppBar
+      position="static"
       elevation={0}
-      sx={{ 
+      sx={{
         backgroundColor: theme.palette.background.content,
         borderBottom: 1,
         borderColor: theme.palette.background.nav,
@@ -17,9 +17,9 @@ export default function UtilityBar({ children }) {
         minHeight: '64px'
       }}
     >
-      <Toolbar 
-        variant="dense" 
-        sx={{ 
+      <Toolbar
+        variant="dense"
+        sx={{
           minHeight: '64px !important',
           padding: '0 16px',
           display: 'flex',
@@ -27,10 +27,8 @@ export default function UtilityBar({ children }) {
           justifyContent: 'space-between'
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          {children}
-        </Box>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>{children}</Box>
       </Toolbar>
     </AppBar>
-  );
+  )
 }

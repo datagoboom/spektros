@@ -1,8 +1,8 @@
 export const GetReduxState = {
-    name: 'Dump Redux State',
-    description: 'Extracts current Redux state from all found stores',
-    process: 'renderer',
-    code: `
+  name: 'Dump Redux State',
+  description: 'Extracts current Redux state from all found stores',
+  process: 'renderer',
+  code: `
   // Dump Redux state from all available stores
   // Context variables available: location, document, localStorage, sessionStorage, navigator
   const stateDump = {
@@ -82,6 +82,6 @@ export const GetReduxState = {
   
   return stateDump;
   `
-  };
+}
 
-  export default GetReduxState;
+export default GetReduxState

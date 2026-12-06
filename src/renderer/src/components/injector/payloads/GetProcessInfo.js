@@ -1,8 +1,8 @@
 export const GetProcessInfo = {
-    name: 'Get Process Info',
-    description: 'Dumps detailed process and environment information',
-    process: 'main',
-    code: `
+  name: 'Get Process Info',
+  description: 'Dumps detailed process and environment information',
+  process: 'main',
+  code: `
   // Get comprehensive process information
   // Context variables available: app, BrowserWindow, windows, versions, platform
   const processInfo = {
@@ -47,6 +47,6 @@ export const GetProcessInfo = {
   
   return processInfo;
   `
-  };
+}
 
-  export default GetProcessInfo;
+export default GetProcessInfo
