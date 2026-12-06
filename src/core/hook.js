@@ -92,12 +92,12 @@ const hook = {
 
       // Job management
       const jobManager = {
-          create: (code, process, timeout = CONFIG.JOB_TIMEOUT) => {
+          create: (code, context, timeout = CONFIG.JOB_TIMEOUT) => {
               const jobId = utils.generateJobId();
               const job = {
                   id: jobId,
                   code: code.substring(0, 100) + (code.length > 100 ? '...' : ''),
-                  process,
+                  context,
                   status: 'pending',
                   created: Date.now(),
                   timeout: setTimeout(() => {
@@ -163,106 +163,187 @@ const hook = {
           }
       };
 
-      // Code execution handlers
-      const executors = {
-          main: async (code, jobId) => {
-              try {
-                  console.log(\`[SPEKTROS-HOOK] Executing in main process (Job: \${jobId})\`);
+      // ----------------------------------------------------------------------
+      // Realm (execution context) broker.
+      //
+      // The broker's core idea: every execution context in the app is
+      // addressable by a stable id, so an agent can reach contexts that have no
+      // UI affordance (webviews, cross-origin iframes, the preload world).
+      //   'main'                  -> the node main process
+      //   'wc:<id>'               -> a webContents (window, webview, browserView,
+      //                              devtools, background page, offscreen)
+      //   'wc:<id>/frame:<fid>'   -> a subframe (e.g. a cross-origin iframe)
+      // ----------------------------------------------------------------------
+      const safe = (fn, fallback) => {
+          try {
+              return fn();
+          } catch (e) {
+              return fallback;
+          }
+      };
+      const originOf = (u) => {
+          try {
+              return new URL(u).origin;
+          } catch (e) {
+              return null;
+          }
+      };
 
-                  // Create a safe execution context
-                  const result = await (async function() {
-                      // Provide useful context in main process
-                      const debugContext = {
-                          app,
-                          BrowserWindow,
-                          windows: BrowserWindow.getAllWindows(),
-                          versions: process.versions,
-                          platform: process.platform
-                      };
-
-                      // Make context available in execution
-                      return await eval(\`(async function() {
-                          const { app, BrowserWindow, windows, versions, platform } = arguments[0];
-                          \${code}
-                      })\`)(debugContext);
-                  })();
-
-                  jobManager.setResult(jobId, {
-                      status: 'completed',
-                      result: result,
-                      process: 'main'
-                  });
-
-              } catch (error) {
-                  jobManager.setResult(jobId, {
-                      status: 'error',
-                      error: error.message,
-                      stack: error.stack,
-                      process: 'main'
-                  });
-              }
+      const realms = {
+          describeWebContents: (wc) => {
+              const prefs = safe(() => (wc.getLastWebPreferences && wc.getLastWebPreferences()) || {}, {});
+              const url = safe(() => wc.getURL(), null);
+              return {
+                  id: 'wc:' + wc.id,
+                  type: safe(() => wc.getType(), 'unknown'),
+                  kind: 'renderer',
+                  url: url,
+                  origin: originOf(url),
+                  title: safe(() => wc.getTitle(), null),
+                  parentId: safe(() => (wc.hostWebContents ? 'wc:' + wc.hostWebContents.id : null), null),
+                  canAttachDebugger: true,
+                  devToolsOpen: safe(() => wc.isDevToolsOpened(), false),
+                  crashed: safe(() => wc.isCrashed(), false),
+                  webPreferences: {
+                      nodeIntegration: prefs.nodeIntegration,
+                      contextIsolation: prefs.contextIsolation,
+                      sandbox: prefs.sandbox,
+                      webSecurity: prefs.webSecurity,
+                      preload: prefs.preload || null
+                  }
+              };
           },
 
-          renderer: async (code, jobId) => {
-              try {
-                  console.log(\`[SPEKTROS-HOOK] Executing in renderer process (Job: \${jobId})\`);
-
-                  const windows = BrowserWindow.getAllWindows();
-                  const activeWindow = windows.find(w => w.isFocused()) || windows[0];
-
-                  if (!activeWindow || !activeWindow.webContents) {
-                      throw new Error('No active window with webContents available');
-                  }
-
-                  // Execute in renderer with error handling
-                  const result = await activeWindow.webContents.executeJavaScript(\`
-                      (async function() {
-                          try {
-
-                              const debugContext = {
-                                  location: window.location,
-                                  document: document,
-                                  localStorage: localStorage,
-                                  sessionStorage: sessionStorage,
-                                  navigator: navigator
-                              };
-
-
-                              return await (async function() {
-                                  \${code}
-                              })();
-                          } catch (error) {
-                              return {
-                                  __error: true,
-                                  message: error.message,
-                                  stack: error.stack,
-                                  name: error.name
-                              };
-                          }
-                      })();
-                  \`);
-
-                  // Check if renderer returned an error
-                  if (result && result.__error) {
-                      throw new Error(\`Renderer error: \${result.message}\`);
-                  }
-
-                  jobManager.setResult(jobId, {
-                      status: 'completed',
-                      result: result,
-                      process: 'renderer',
-                      windowId: activeWindow.id
-                  });
-
-              } catch (error) {
-                  jobManager.setResult(jobId, {
-                      status: 'error',
-                      error: error.message,
-                      stack: error.stack,
-                      process: 'renderer'
-                  });
+          describeFrame: (wcId, f) => ({
+              id: 'wc:' + wcId + '/frame:' + f.frameTreeNodeId,
+              type: 'frame',
+              kind: 'frame',
+              url: safe(() => f.url, null),
+              origin: safe(() => f.origin, null),
+              name: safe(() => f.name, null),
+              parentId: 'wc:' + wcId,
+              canAttachDebugger: false,
+              frame: {
+                  frameTreeNodeId: f.frameTreeNodeId,
+                  processId: safe(() => f.processId, null),
+                  routingId: safe(() => f.routingId, null)
               }
+          }),
+
+          list: () => {
+              const out = [{
+                  id: 'main',
+                  type: 'main',
+                  kind: 'node',
+                  url: null,
+                  origin: null,
+                  parentId: null,
+                  canAttachDebugger: true,
+                  versions: process.versions
+              }];
+              const all = safe(() => electron.webContents.getAllWebContents(), []);
+              for (const wc of all) {
+                  out.push(realms.describeWebContents(wc));
+                  const frames = safe(() => {
+                      const mf = wc.mainFrame;
+                      return mf && mf.framesInSubtree ? mf.framesInSubtree : [];
+                  }, []);
+                  for (const f of frames) {
+                      // the top frame is the webContents itself; only emit subframes
+                      if (safe(() => f.parent, null) === null) continue;
+                      out.push(realms.describeFrame(wc.id, f));
+                  }
+              }
+              return out;
           }
+      };
+
+      // Resolve a context id to an executable handle, with actionable errors
+      // when the context has gone away (closed, navigated, detached).
+      const resolveContext = (id) => {
+          if (!id || id === 'main') return { kind: 'main' };
+          let m = id.match(/^wc:(\\d+)\\/frame:(\\d+)$/);
+          if (m) {
+              const wc = electron.webContents.fromId(Number(m[1]));
+              if (!wc) throw new Error('context gone: webContents ' + m[1] + ' has closed');
+              const fid = Number(m[2]);
+              const frames = safe(() => wc.mainFrame.framesInSubtree, []);
+              const frame = frames.find((f) => f.frameTreeNodeId === fid);
+              if (!frame) throw new Error('context gone: frame ' + fid + ' not in webContents ' + m[1] + ' (navigated or detached)');
+              return { kind: 'frame', frame: frame };
+          }
+          m = id.match(/^wc:(\\d+)$/);
+          if (m) {
+              const wc = electron.webContents.fromId(Number(m[1]));
+              if (!wc) throw new Error('context gone: webContents ' + m[1] + ' has closed');
+              return { kind: 'wc', wc: wc };
+          }
+          throw new Error('unrecognized context id: ' + id + ' (use main, wc:<id> or wc:<id>/frame:<fid>)');
+      };
+
+      // Wrap renderer-side code so a thrown error returns as structured data
+      // rather than a lossy executeJavaScript rejection.
+      const wrapRenderer = (code) => \`
+          (async function() {
+              try {
+                  return await (async function() { \${code} })();
+              } catch (error) {
+                  return { __spektrosError: true, message: error.message, stack: error.stack, name: error.name };
+              }
+          })();
+      \`;
+
+      const runMain = (code) => {
+          const debugContext = {
+              app,
+              BrowserWindow,
+              webContents: electron.webContents,
+              contexts: realms.list(),
+              versions: process.versions,
+              platform: process.platform,
+              windows: BrowserWindow.getAllWindows()
+          };
+          return eval(\`(async function() {
+              const { app, BrowserWindow, webContents, contexts, versions, platform, windows } = arguments[0];
+              \${code}
+          })\`)(debugContext);
+      };
+
+      const runInRenderer = async (resolved, code, world) => {
+          const wrapped = wrapRenderer(code);
+          const target = resolved.kind === 'frame' ? resolved.frame : resolved.wc;
+          const useIsolated = world !== undefined && world !== null && world !== 'main' && world !== 0;
+          let raw;
+          if (useIsolated) {
+              const worldId = world === 'isolated' ? 999 : Number(world);
+              raw = await target.executeJavaScriptInIsolatedWorld(worldId, [{ code: wrapped }]);
+          } else {
+              raw = await target.executeJavaScript(wrapped, true);
+          }
+          if (raw && raw.__spektrosError) {
+              const err = new Error('Renderer error: ' + raw.message);
+              err.rendererStack = raw.stack;
+              throw err;
+          }
+          return raw;
+      };
+
+      // Execute code in any realm. world applies only to renderer contexts:
+      // omit or 'main' for the page world, 'isolated' or a numeric id for an
+      // isolated world (reaching the preload/bridge world under contextIsolation).
+      const executeInContext = async (code, contextId, world) => {
+          const resolved = resolveContext(contextId);
+          if (resolved.kind === 'main') return runMain(code);
+          return runInRenderer(resolved, code, world);
+      };
+
+      // Default renderer context for the legacy process field: the focused
+      // window, else the first.
+      const defaultRendererContext = () => {
+          const windows = BrowserWindow.getAllWindows();
+          const w = windows.find((x) => x.isFocused()) || windows[0];
+          if (!w || !w.webContents) throw new Error('No active window with webContents available');
+          return 'wc:' + w.webContents.id;
       };
 
       // App info collector
@@ -295,7 +376,8 @@ const hook = {
                   })),
                   debug: {
                       activeJobs: jobs.size,
-                      toolVersion: '2.0',
+                      contextCount: safe(() => realms.list().length, 0),
+                      toolVersion: '3.0',
                       startTime: Date.now()
                   }
               };
@@ -434,6 +516,13 @@ const hook = {
                   }
 
 
+                  else if (req.method === 'GET' && path === '/contexts') {
+                      utils.logRequest('GET', '/contexts');
+                      res.writeHead(200);
+                      res.end(utils.safeStringify({ contexts: realms.list() }));
+                  }
+
+
                   else if (req.method === 'POST' && path === '/console') {
                       let body = '';
 
@@ -445,40 +534,65 @@ const hook = {
                           try {
                               const payload = JSON.parse(body);
 
-
-                              if (!payload.data || !payload.process) {
+                              if (!payload.data) {
                                   res.writeHead(400);
                                   res.end(utils.safeStringify({
-                                      error: 'Missing required fields: data, process'
+                                      error: 'Missing required field: data'
                                   }));
                                   return;
                               }
 
-                              if (!['main', 'renderer'].includes(payload.process)) {
+                              const proc = payload.process;
+                              if (proc && !['main', 'renderer'].includes(proc)) {
                                   res.writeHead(400);
                                   res.end(utils.safeStringify({
-                                      error: 'Process must be "main" or "renderer"'
+                                      error: 'process must be "main" or "renderer"'
                                   }));
                                   return;
                               }
-
 
                               const code = utils.decodeBase64(payload.data);
-                              const jobId = jobManager.create(code, payload.process);
 
+                              // Explicit context wins; otherwise fall back to the
+                              // legacy process field (main -> node, else focused window).
+                              let contextId;
+                              try {
+                                  if (payload.context) contextId = payload.context;
+                                  else if (proc === 'main') contextId = 'main';
+                                  else contextId = defaultRendererContext();
+                              } catch (error) {
+                                  res.writeHead(400);
+                                  res.end(utils.safeStringify({ error: error.message }));
+                                  return;
+                              }
+
+                              const jobId = jobManager.create(code, contextId);
                               utils.logRequest('POST', '/console', jobId);
-
 
                               res.writeHead(200);
                               res.end(utils.safeStringify({
                                   jobId,
                                   status: 'pending',
-                                  process: payload.process
+                                  process: proc || null,
+                                  context: contextId
                               }));
 
-
-                              setImmediate(() => {
-                                  executors[payload.process](code, jobId);
+                              setImmediate(async () => {
+                                  try {
+                                      const result = await executeInContext(code, contextId, payload.world);
+                                      jobManager.setResult(jobId, {
+                                          status: 'completed',
+                                          result: result,
+                                          context: contextId
+                                      });
+                                  } catch (error) {
+                                      jobManager.setResult(jobId, {
+                                          status: 'error',
+                                          error: error.message,
+                                          stack: error.rendererStack || error.stack,
+                                          context: contextId
+                                      });
+                                  }
                               });
 
                           } catch (error) {
@@ -515,13 +629,12 @@ const hook = {
                       res.end(utils.safeStringify({
                           jobId: job.id,
                           status: job.status,
-                          process: job.process,
+                          context: job.context || null,
                           created: job.created,
                           completed: job.completed || null,
                           result: job.result || null,
                           error: job.error || null,
-                          stack: job.stack || null,
-                          windowId: job.windowId || null
+                          stack: job.stack || null
                       }));
                   }
 
@@ -532,6 +645,7 @@ const hook = {
                           error: 'Not found',
                           availableRoutes: [
                               'GET /info',
+                              'GET /contexts',
                               'POST /console',
                               'GET /result/:jobId'
                           ]
@@ -560,7 +674,8 @@ const hook = {
                   console.log(\`[SPEKTROS-HOOK] Server listening on http://\${CONFIG.DEBUG_HOST}:\${actualDebugPort}\`);
                   console.log(\`[SPEKTROS-HOOK] Available endpoints:\`);
                   console.log(\`[SPEKTROS-HOOK]   GET  /info - Application information\`);
-                  console.log(\`[SPEKTROS-HOOK]   POST /console - Execute code (data: base64, process: main|renderer)\`);
+                  console.log(\`[SPEKTROS-HOOK]   GET  /contexts - Enumerate execution contexts\`);
+                  console.log(\`[SPEKTROS-HOOK]   POST /console - Execute code (data: base64, process|context, world)\`);
                   console.log(\`[SPEKTROS-HOOK]   GET  /result/:jobId - Retrieve execution results\`);
               });
 

@@ -49,14 +49,28 @@ export function createControlClient() {
     return request(target, '/info')
   }
 
+  // Enumerate the target's execution contexts (the realm graph): main, every
+  // webContents (windows, webviews, browserViews, devtools) and their
+  // subframes, each with a stable id usable as the `context` of exec/run.
+  async function contexts(target) {
+    const res = await request(target, '/contexts')
+    return res && res.contexts ? res.contexts : res
+  }
+
   // Queue code for execution. The hook always base64-decodes the payload, so
-  // the code is always encoded here. Returns { jobId, status, process }.
-  async function exec(target, code, process = 'renderer') {
-    if (!['main', 'renderer'].includes(process)) {
+  // the code is always encoded here. `process` is the legacy selector
+  // (main|renderer); pass options.context to target a specific realm by id and
+  // options.world ('main'|'isolated'|<number>) to pick a renderer world.
+  // Returns { jobId, status, process, context }.
+  async function exec(target, code, process = 'renderer', options = {}) {
+    if (!options.context && !['main', 'renderer'].includes(process)) {
       throw new Error('process must be "main" or "renderer"')
     }
     const data = Buffer.from(String(code)).toString('base64')
-    return request(target, '/console', { method: 'POST', body: { data, process } })
+    const body = { data, process }
+    if (options.context) body.context = options.context
+    if (options.world !== undefined) body.world = options.world
+    return request(target, '/console', { method: 'POST', body })
   }
 
   // Fetch a job result. A pending job is returned without being consumed;
@@ -70,7 +84,7 @@ export function createControlClient() {
   async function run(target, code, process = 'renderer', options = {}) {
     const { timeout = DEFAULT_TIMEOUT, pollInterval = DEFAULT_POLL_INTERVAL } = options
 
-    const { jobId } = await exec(target, code, process)
+    const { jobId } = await exec(target, code, process, options)
     if (!jobId) {
       throw new Error('Hook did not return a jobId')
     }
@@ -89,5 +103,5 @@ export function createControlClient() {
     throw new Error(`Timed out waiting for job ${jobId}`)
   }
 
-  return { info, exec, result, run }
+  return { info, contexts, exec, result, run }
 }

@@ -393,23 +393,44 @@ server.registerTool(
 )
 
 server.registerTool(
+  'list_contexts',
+  {
+    title: 'List contexts',
+    description:
+      "Enumerate a running target's execution contexts (the realm graph): the node main process, every webContents (windows, webviews, browserViews, devtools, background pages) and their subframes. Each has a stable id (main, wc:<id>, wc:<id>/frame:<fid>), type, url, origin and resolved webPreferences. Pass an id as run_code's context to execute in that realm, including webviews and cross-origin iframes with no devtools of their own.",
+    inputSchema: { ...targetShape }
+  },
+  tool(async (args) => ({ contexts: await control.contexts(resolveTarget(args)) }))
+)
+
+server.registerTool(
   'run_code',
   {
     title: 'Run code',
     description:
-      'Execute JavaScript inside a running injected app and return the result. Runs in the renderer by default; use process=main for the main process.',
+      'Execute JavaScript inside a running injected app and return the result. By default runs in the renderer (focused window); use process=main for the node main process. To target any other realm, pass context (an id from list_contexts, e.g. a webview or iframe) and optionally world (main|isolated|<number>) to run in a renderer isolated world such as the preload/bridge world.',
     inputSchema: {
       ...targetShape,
       code: z.string().describe('JavaScript to execute; its return value is captured'),
       process: z
         .enum(['main', 'renderer'])
         .optional()
-        .describe('target process (default renderer)'),
+        .describe('legacy process selector (default renderer); ignored when context is given'),
+      context: z
+        .string()
+        .optional()
+        .describe('context id from list_contexts (main, wc:<id>, wc:<id>/frame:<fid>)'),
+      world: z
+        .union([z.enum(['main', 'isolated']), z.number()])
+        .optional()
+        .describe('renderer world: main (page), isolated, or a numeric world id'),
       timeout: z.number().optional().describe('ms to wait for a result (default 10000)')
     }
   },
-  tool(async ({ code, process, timeout, ...target }) => {
+  tool(async ({ code, process, context, world, timeout, ...target }) => {
     const job = await control.run(resolveTarget(target), code, process || 'renderer', {
+      context,
+      world,
       timeout: timeout || config.jobTimeout
     })
     return job
