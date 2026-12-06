@@ -19,9 +19,12 @@ import {
   createControlClient,
   createInjector,
   createLauncher,
-  createHarness
+  createHarness,
+  createSessionStore,
+  createProbeRegistry,
+  runProbe,
+  runSuite
 } from '../core/index.js'
-import { createSessionStore } from './session-store.js'
 
 const config = createConfig({
   userDataPath: process.env.SPEKTROS_USER_DATA || undefined,
@@ -43,6 +46,7 @@ const callHome = new CallHomeServer({ host: config.callHomeHost, port: config.ca
 callHome.on('beacon', (appInfo) => store.upsertBeacon(appInfo))
 
 const harness = createHarness({ config, injector, launcher, control, callHome, store })
+const probes = createProbeRegistry()
 
 // Result helpers. Everything is returned as pretty JSON text, which is the
 // most legible form for an agent reading tool output.
@@ -549,6 +553,56 @@ server.registerTool(
       cleanupProfile: cleanupProfile ?? true
     })
   )
+)
+
+server.registerTool(
+  'list_probes',
+  {
+    title: 'List probes',
+    description: 'List the available security probes (id, title, severity, target process).',
+    inputSchema: {}
+  },
+  tool(async () => ({ probes: probes.list() }))
+)
+
+server.registerTool(
+  'run_probe',
+  {
+    title: 'Run probe',
+    description:
+      'Run a single security probe against a running target (by uuid or ip/port/token) and return its verdict.',
+    inputSchema: {
+      ...targetShape,
+      probeId: z.string().describe('probe id from list_probes')
+    }
+  },
+  tool(async ({ probeId, ...target }) => {
+    const probe = probes.get(probeId)
+    if (!probe) throw new Error(`Unknown probe: ${probeId}`)
+    return runProbe(control, resolveTarget(target), probe, { timeout: config.jobTimeout })
+  })
+)
+
+server.registerTool(
+  'run_suite',
+  {
+    title: 'Run suite',
+    description:
+      'Run a suite of security probes against a running target and return a pass/fail report. Omit probeIds to run all probes.',
+    inputSchema: {
+      ...targetShape,
+      probeIds: z.array(z.string()).optional().describe('probe ids to run; omit for all probes')
+    }
+  },
+  tool(async ({ probeIds, ...target }) => {
+    const ids = probeIds && probeIds.length ? probeIds : probes.ids()
+    const selected = ids.map((id) => {
+      const p = probes.get(id)
+      if (!p) throw new Error(`Unknown probe: ${id}`)
+      return p
+    })
+    return runSuite(control, resolveTarget(target), selected, { timeout: config.jobTimeout })
+  })
 )
 
 // Tear down any launched children on shutdown; they are detached, so without

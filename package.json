@@ -5,6 +5,9 @@
   "main": "./out/main/index.js",
   "author": "datagoboom",
   "homepage": "https://github.com/datagoboom/spektros",
+  "bin": {
+    "spektros": "./out/cli/index.mjs"
+  },
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",
@@ -12,7 +15,10 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "build:mcp": "esbuild src/mcp/server.js --bundle --platform=node --format=esm --packages=external --outfile=out/mcp/server.mjs",
+    "build:cli": "esbuild src/cli/index.js --bundle --platform=node --format=esm --packages=external --banner:js=\"#!/usr/bin/env node\" --outfile=out/cli/index.mjs",
+    "build:headless": "npm run build:mcp && npm run build:cli",
     "mcp": "node out/mcp/server.mjs",
+    "cli": "node out/cli/index.mjs",
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
