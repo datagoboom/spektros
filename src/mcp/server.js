@@ -5,8 +5,8 @@
 console.log = (...args) => console.error(...args)
 console.warn = (...args) => console.error(...args)
 
-import { existsSync } from 'fs'
-import { resolve, sep } from 'path'
+import { existsSync, mkdirSync, rmSync } from 'fs'
+import { resolve, join, sep } from 'path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
@@ -17,7 +17,8 @@ import {
   asar,
   CallHomeServer,
   createControlClient,
-  createInjector
+  createInjector,
+  createLauncher
 } from '../core/index.js'
 import { createSessionStore } from './session-store.js'
 
@@ -35,9 +36,30 @@ const injector = createInjector({
   backupsPath: config.backupsPath
 })
 const control = createControlClient()
+const launcher = createLauncher()
 
 const callHome = new CallHomeServer({ host: config.callHomeHost, port: config.callHomePort })
 callHome.on('beacon', (appInfo) => store.upsertBeacon(appInfo))
+
+// Resolve once a target with this uuid beacons in (confirming its hook control
+// server is live), or reject on timeout.
+function waitForSession(uuid, timeout) {
+  const existing = store.get(uuid)
+  if (existing && existing.online) return Promise.resolve(existing)
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      callHome.off('beacon', onBeacon)
+      reject(new Error(`Timed out waiting ${timeout}ms for a beacon from ${uuid}`))
+    }, timeout)
+    function onBeacon(info) {
+      if (info.uuid !== uuid) return
+      clearTimeout(timer)
+      callHome.off('beacon', onBeacon)
+      resolve(store.get(uuid))
+    }
+    callHome.on('beacon', onBeacon)
+  })
+}
 
 // Result helpers. Everything is returned as pretty JSON text, which is the
 // most legible form for an agent reading tool output.
@@ -406,6 +428,170 @@ server.registerTool(
     return job
   })
 )
+
+server.registerTool(
+  'launch_app',
+  {
+    title: 'Launch app',
+    description:
+      'Spawn an injected app as a managed child process and (by default) wait until its hook beacons in. Pass the uuid returned by inject_hook. The process group is tracked so it can be torn down cleanly. Set isolate or userDataDir to run with a throwaway profile (appends --user-data-dir). Returns a processId; on a beacon timeout the process is left running with its log tail for diagnosis.',
+    inputSchema: {
+      command: z.string().describe('executable to run, e.g. the app binary'),
+      args: z.array(z.string()).optional().describe('command arguments'),
+      cwd: z.string().optional().describe('working directory'),
+      env: z.record(z.string(), z.string()).optional().describe('extra environment variables'),
+      uuid: z
+        .string()
+        .optional()
+        .describe('session uuid from inject_hook; required to wait for a beacon'),
+      isolate: z
+        .boolean()
+        .optional()
+        .describe('run with a fresh throwaway --user-data-dir (Electron apps)'),
+      userDataDir: z.string().optional().describe('explicit --user-data-dir to pass and clean up'),
+      waitForBeacon: z
+        .boolean()
+        .optional()
+        .describe('wait for the uuid to beacon before returning (default true when uuid is set)'),
+      timeout: z.number().optional().describe('ms to wait for the beacon (default 30000)')
+    }
+  },
+  tool(
+    async ({
+      command,
+      args = [],
+      cwd,
+      env,
+      uuid,
+      isolate,
+      userDataDir,
+      waitForBeacon,
+      timeout
+    }) => {
+      let profileDir = userDataDir || null
+      if (!profileDir && isolate) {
+        profileDir = join(config.tmpPath, 'profiles', `${uuid || 'app'}-${Date.now()}`)
+      }
+      const launchArgs = [...args]
+      if (profileDir) {
+        mkdirSync(profileDir, { recursive: true })
+        launchArgs.push(`--user-data-dir=${profileDir}`)
+      }
+
+      const rec = launcher.launch({
+        command,
+        args: launchArgs,
+        cwd: cwd || null,
+        env: env || null,
+        uuid: uuid || null,
+        meta: { profileDir }
+      })
+
+      const shouldWait = uuid && (waitForBeacon ?? true)
+      if (!shouldWait) return { ...rec, waited: false }
+
+      try {
+        const session = await waitForSession(uuid, timeout || 30000)
+        return { ...rec, waited: true, online: true, session }
+      } catch (error) {
+        return {
+          ...rec,
+          waited: true,
+          online: false,
+          beaconTimedOut: true,
+          note: error.message,
+          logTail: launcher.logs(rec.processId, 20)
+        }
+      }
+    }
+  )
+)
+
+server.registerTool(
+  'stop_app',
+  {
+    title: 'Stop app',
+    description:
+      'Terminate a launched process group (SIGTERM then SIGKILL) by processId or uuid. Optionally remove the throwaway profile created at launch.',
+    inputSchema: {
+      processId: z.string().optional().describe('processId from launch_app'),
+      uuid: z.string().optional().describe('session uuid of a launched process'),
+      cleanupProfile: z
+        .boolean()
+        .optional()
+        .describe('delete the launch-time --user-data-dir (default true)')
+    }
+  },
+  tool(async ({ processId, uuid, cleanupProfile }) => {
+    let id = processId
+    if (!id && uuid) {
+      const rec = launcher.findByUuid(uuid)
+      if (!rec) throw new Error(`No running process for uuid ${uuid}`)
+      id = rec.processId
+    }
+    if (!id) throw new Error('Provide processId or uuid')
+
+    const before = launcher.get(id)
+    const stopped = await launcher.stop(id)
+
+    let profileRemoved = false
+    const profileDir = before && before.meta && before.meta.profileDir
+    if (profileDir && (cleanupProfile ?? true)) {
+      try {
+        rmSync(profileDir, { recursive: true, force: true })
+        profileRemoved = true
+      } catch {
+        profileRemoved = false
+      }
+    }
+    return { ...stopped, profileRemoved }
+  })
+)
+
+server.registerTool(
+  'list_processes',
+  {
+    title: 'List processes',
+    description: 'List launched processes and their state (running, exited or errored).',
+    inputSchema: {}
+  },
+  tool(async () => ({
+    processes: launcher.list().map((p) => {
+      const summary = { ...p }
+      delete summary.logs
+      return summary
+    })
+  }))
+)
+
+server.registerTool(
+  'get_process_logs',
+  {
+    title: 'Get process logs',
+    description: 'Return the captured stdout/stderr tail of a launched process.',
+    inputSchema: {
+      processId: z.string().describe('processId from launch_app'),
+      lines: z.number().optional().describe('how many trailing lines (default 100)')
+    }
+  },
+  tool(async ({ processId, lines }) => ({
+    processId,
+    logs: launcher.logs(processId, lines || 100)
+  }))
+)
+
+// Tear down any launched children on shutdown; they are detached, so without
+// this they would outlive the server.
+let shuttingDown = false
+async function shutdown(code) {
+  if (shuttingDown) return
+  shuttingDown = true
+  await launcher.stopAll().catch(() => {})
+  process.exit(code)
+}
+process.on('SIGINT', () => shutdown(0))
+process.on('SIGTERM', () => shutdown(0))
+process.on('exit', () => launcher.killAllSync())
 
 async function main() {
   try {
