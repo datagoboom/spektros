@@ -87,7 +87,7 @@ async function findJavaScriptFiles(dir, relativePath = '') {
         }
         const subDirFiles = await findJavaScriptFiles(fullPath, relativeFilePath)
         jsFiles.push(...subDirFiles)
-      } else if (entry.name.endsWith('.js')) {
+      } else if (entry.name.endsWith('.js') || entry.name.endsWith('.cjs')) {
         jsFiles.push(relativeFilePath)
       }
     }
@@ -98,49 +98,78 @@ async function findJavaScriptFiles(dir, relativePath = '') {
   return jsFiles
 }
 
+// The CommonJS hook cannot be prepended to an ES module entry (it would run
+// without require()). Detect that and fail loudly here, so provisioning does
+// not die later as a silent beacon timeout.
+function assertInjectableTarget(pkg, relPath) {
+  const isMjs = relPath.endsWith('.mjs')
+  const isEsmType = !!(pkg && pkg.type === 'module') && !relPath.endsWith('.cjs')
+  if (isMjs || isEsmType) {
+    throw new Error(
+      `Injection target "${relPath}" is an ES module (${
+        isMjs ? '.mjs extension' : 'package.json "type":"module"'
+      }). The Spektros hook is CommonJS and cannot be prepended to an ESM entry yet. ` +
+        'Pass a CommonJS entry via customTarget, or add ESM hook support (known limitation).'
+    )
+  }
+}
+
+async function readPackageJson(extractDir) {
+  const packagePath = join(extractDir, 'package.json')
+  if (!existsSync(packagePath)) return null
+  try {
+    return JSON.parse(await fs.readFile(packagePath, 'utf8'))
+  } catch (error) {
+    console.warn('Failed to parse package.json:', error.message)
+    return null
+  }
+}
+
 async function findMainScript(extractDir) {
+  const pkg = await readPackageJson(extractDir)
+
+  // package.json "main" is the authoritative Electron entry point; prefer it
+  // over guessing by filename, so we never inject into a decoy index.js/app.js.
+  if (pkg && pkg.main) {
+    const mainPath = join(extractDir, pkg.main)
+    if (existsSync(mainPath)) {
+      assertInjectableTarget(pkg, pkg.main)
+      console.log(`✅ Found main script from package.json: ${pkg.main}`)
+      return pkg.main
+    }
+    console.warn(`package.json "main" (${pkg.main}) is not present in the archive; falling back`)
+  }
+
   const commonMainFiles = [
     'main.js',
     'index.js',
     'app.js',
     'electron.js',
+    'main.cjs',
+    'index.cjs',
     'main.bundle.js',
     'main.bundle.cjs',
     'dist/main/index.js',
     'src/main/index.js'
   ]
-
   for (const file of commonMainFiles) {
-    const filePath = join(extractDir, file)
-    if (existsSync(filePath)) {
+    if (existsSync(join(extractDir, file))) {
+      assertInjectableTarget(pkg, file)
       console.log(`✅ Found main script: ${file}`)
       return file
     }
   }
 
-  const packagePath = join(extractDir, 'package.json')
-  if (existsSync(packagePath)) {
-    try {
-      const packageData = JSON.parse(await fs.readFile(packagePath, 'utf8'))
-      if (packageData.main) {
-        const mainPath = join(extractDir, packageData.main)
-        if (existsSync(mainPath)) {
-          console.log(`✅ Found main script from package.json: ${packageData.main}`)
-          return packageData.main
-        }
-      }
-    } catch (error) {
-      console.warn('Failed to parse package.json:', error.message)
-    }
-  }
-
   const jsFiles = await findJavaScriptFiles(extractDir)
   if (jsFiles.length > 0) {
-    console.log(`✅ Found JavaScript file: ${jsFiles[0]}`)
+    assertInjectableTarget(pkg, jsFiles[0])
+    console.log(`✅ Found JavaScript file (last resort): ${jsFiles[0]}`)
     return jsFiles[0]
   }
 
-  throw new Error('No suitable script found in ASAR')
+  throw new Error(
+    'No suitable main script found in ASAR (checked package.json main, common names, and a file scan)'
+  )
 }
 
 async function injectPayloadIntoScript(scriptPath, payload) {
