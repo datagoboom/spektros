@@ -272,8 +272,72 @@ const hook = {
                       out.push(realms.describeFrame(wc.id, f));
                   }
               }
+              // utilityProcess and GPU children (e.g. an Electron app's extension
+              // host, shared process, file watcher). The broker cannot attach a
+              // debugger to these, but enumerate them so the agent knows the
+              // surface exists rather than believing the app is one process.
+              const metrics = safe(() => app.getAppMetrics(), []);
+              for (const m of metrics) {
+                  if (m.type !== 'Utility' && m.type !== 'GPU') continue;
+                  out.push({
+                      id: 'proc:' + m.pid,
+                      type: m.type === 'GPU' ? 'gpu' : 'utility',
+                      kind: 'process',
+                      name: m.name || m.serviceName || null,
+                      pid: m.pid,
+                      url: null,
+                      origin: null,
+                      parentId: 'main',
+                      canAttachDebugger: false,
+                      reachable: false,
+                      note: 'utilityProcess/GPU child: enumerated only, no debugger hook'
+                  });
+              }
               return out;
           }
+      };
+
+      // Transiently attach CDP to each top-level webContents and collect its
+      // worker / service-worker / out-of-process-iframe targets, which the
+      // Electron-only enumeration above cannot see. Skips a webContents that
+      // already has a debugger client, and always detaches.
+      const collectCdpTargets = async () => {
+          const extra = [];
+          const all = safe(() => electron.webContents.getAllWebContents(), []);
+          for (const wc of all) {
+              if (safe(() => wc.getType(), '') === 'remote') continue;
+              if (safe(() => wc.debugger.isAttached(), true)) continue;
+              let attached = false;
+              try {
+                  wc.debugger.attach('1.3');
+                  attached = true;
+                  await wc.debugger.sendCommand('Target.setDiscoverTargets', { discover: true });
+                  const res = await wc.debugger.sendCommand('Target.getTargets');
+                  for (const ti of (res && res.targetInfos) || []) {
+                      if (!['worker', 'service_worker', 'shared_worker', 'iframe'].includes(ti.type)) continue;
+                      extra.push({
+                          id: 'wc:' + wc.id + '#target:' + ti.targetId,
+                          type: ti.type,
+                          kind: 'cdp-target',
+                          url: ti.url || null,
+                          title: ti.title || null,
+                          parentId: 'wc:' + wc.id,
+                          targetId: ti.targetId,
+                          canAttachDebugger: true,
+                          note: 'discover/attach via cdp_attach(wc) + Target.attachToTarget; NOTE Electron does not resolve flattened sub-session responses through sendCommand, so evaluating inside needs the legacy Target.sendMessageToTarget relay (not yet wired)'
+                      });
+                  }
+              } catch (e) {
+                  // enrichment is best-effort per webContents
+              } finally {
+                  if (attached) {
+                      try {
+                          wc.debugger.detach();
+                      } catch (e) {}
+                  }
+              }
+          }
+          return extra;
       };
 
       // Resolve a context id to an executable handle, with actionable errors
@@ -489,7 +553,10 @@ const hook = {
               };
               wc.debugger.on('message', onMessage);
               wc.debugger.on('detach', onDetach);
-              s.send = (method, params) => wc.debugger.sendCommand(method, params || {});
+              // cdpSession routes the command to a flattened sub-target (a
+              // worker / service worker / OOP iframe) attached under this wc.
+              s.send = (method, params, cdpSession) =>
+                  wc.debugger.sendCommand(method, params || {}, cdpSession || undefined);
               s.detach = () => {
                   try { wc.debugger.removeListener('message', onMessage); } catch (e) {}
                   try { wc.debugger.removeListener('detach', onDetach); } catch (e) {}
@@ -535,11 +602,11 @@ const hook = {
                   }
                   return attachWc(resolved.wc, contextId);
               },
-              send: (sessionId, method, params) => {
+              send: (sessionId, method, params, cdpSession) => {
                   const s = sessions.get(sessionId);
                   if (!s) throw tagged('no such cdp session: ' + sessionId, 'no_session', 'attach first; sessions do not survive a hook restart');
                   if (!method) throw new Error('method is required (e.g. Runtime.evaluate)');
-                  return withTimeout(Promise.resolve().then(() => s.send(method, params)), CONFIG.JOB_TIMEOUT, 'cdp ' + method);
+                  return withTimeout(Promise.resolve().then(() => s.send(method, params, cdpSession)), CONFIG.JOB_TIMEOUT, 'cdp ' + method);
               },
               events: (sessionId, since) => {
                   const s = sessions.get(sessionId);
@@ -946,8 +1013,19 @@ const hook = {
 
                   else if (req.method === 'GET' && path === '/contexts') {
                       utils.logRequest('GET', '/contexts');
+                      const base = realms.list();
+                      if (url.searchParams.get('targets') === '1') {
+                          try {
+                              const extra = await collectCdpTargets();
+                              res.writeHead(200);
+                              res.end(utils.safeStringify({ contexts: base.concat(extra) }));
+                              return;
+                          } catch (e) {
+                              // fall back to the base graph on enrichment failure
+                          }
+                      }
                       res.writeHead(200);
-                      res.end(utils.safeStringify({ contexts: realms.list() }));
+                      res.end(utils.safeStringify({ contexts: base }));
                   }
 
 
@@ -1120,7 +1198,7 @@ const hook = {
                       try { payload = await readJsonBody(req); }
                       catch (e) { res.writeHead(400); res.end(utils.safeStringify(errBody(e))); return; }
                       try {
-                          const result = await cdp.send(payload.session, payload.method, payload.params);
+                          const result = await cdp.send(payload.session, payload.method, payload.params, payload.cdpSession);
                           res.writeHead(200);
                           res.end(utils.safeStringify({ session: payload.session, method: payload.method, result: result }));
                       } catch (e) {

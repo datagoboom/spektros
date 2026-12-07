@@ -447,10 +447,18 @@ server.registerTool(
   {
     title: 'List contexts',
     description:
-      "Enumerate a running target's execution contexts (the realm graph): the node main process, every webContents (windows, webviews, browserViews, devtools, background pages) and their subframes. Each has a stable id (main, wc:<id>, wc:<id>/frame:<fid>), type, url, origin and resolved webPreferences. Pass an id as run_code's context to execute in that realm, including webviews and cross-origin iframes with no devtools of their own.",
-    inputSchema: { ...targetShape }
+      "Enumerate a running target's execution contexts (the realm graph): the node main process, every webContents (windows, webviews, browserViews, devtools, background pages) and their subframes, plus utilityProcess/GPU children (enumerated but not debugger-reachable). Stable ids: main, wc:<id>, wc:<id>/frame:<fid>, proc:<pid>. Pass an id as run_code's context. Set includeTargets to also list CDP worker/service-worker/OOP-iframe targets (id wc:<id>#target:<targetId>) that the Electron enumeration cannot see.",
+    inputSchema: {
+      ...targetShape,
+      includeTargets: z
+        .boolean()
+        .optional()
+        .describe('also enumerate CDP worker / service-worker / OOP-iframe targets')
+    }
   },
-  tool(async (args) => ({ contexts: await control.contexts(resolveTarget(args)) }))
+  tool(async ({ includeTargets, ...target }) => ({
+    contexts: await control.contexts(resolveTarget(target), { targets: !!includeTargets })
+  }))
 )
 
 server.registerTool(
@@ -538,11 +546,17 @@ server.registerTool(
       ...targetShape,
       session: z.string().describe('session id from cdp_attach'),
       method: z.string().describe('CDP method, e.g. Runtime.evaluate'),
-      params: z.record(z.string(), z.any()).optional().describe('CDP command params object')
+      params: z.record(z.string(), z.any()).optional().describe('CDP command params object'),
+      cdpSession: z
+        .string()
+        .optional()
+        .describe(
+          'CDP sessionId of a flattened sub-target (worker/OOP-iframe) to route the command to; get it from Target.attachToTarget with {flatten:true}'
+        )
     }
   },
-  tool(async ({ session, method, params, ...target }) =>
-    control.cdp.send(resolveTarget(target), session, method, params || {})
+  tool(async ({ session, method, params, cdpSession, ...target }) =>
+    control.cdp.send(resolveTarget(target), session, method, params || {}, cdpSession)
   )
 )
 

@@ -79,8 +79,8 @@ export function createControlClient() {
   // Enumerate the target's execution contexts (the realm graph): main, every
   // webContents (windows, webviews, browserViews, devtools) and their
   // subframes, each with a stable id usable as the `context` of exec/run.
-  async function contexts(target) {
-    const res = await request(target, '/contexts')
+  async function contexts(target, { targets = false } = {}) {
+    const res = await request(target, `/contexts${targets ? '?targets=1' : ''}`)
     return res && res.contexts ? res.contexts : res
   }
 
@@ -149,8 +149,11 @@ export function createControlClient() {
     async attach(target, context) {
       return request(target, '/cdp/attach', { method: 'POST', body: { context } })
     },
-    async send(target, session, method, params) {
-      return request(target, '/cdp/send', { method: 'POST', body: { session, method, params } })
+    async send(target, session, method, params, cdpSession) {
+      return request(target, '/cdp/send', {
+        method: 'POST',
+        body: { session, method, params, cdpSession }
+      })
     },
     async events(target, session, since = 0) {
       const q = `session=${encodeURIComponent(session)}&since=${Number(since) || 0}`
