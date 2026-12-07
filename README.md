@@ -96,11 +96,16 @@ The event bus carries context lifecycle and console output from every webContent
 
 ## Probes and scanning
 
-A probe is a code snippet run in the target plus an evaluation that produces a pass or fail verdict. The suite runner drives a set of probes against one target and returns a report.
+A probe is a code snippet run in the target plus an evaluation that produces a pass or fail verdict. Each probe declares the realm it runs in: `main`, `renderer`, `worker`, or `node-child`.
 
-Built-in probes: `context-isolation`, `node-integration`, `sandbox`, `web-security`, `devtools-closed`, `renderer-node-unreachable`.
+Built-in probes: `context-isolation`, `node-integration`, `sandbox`, `web-security`, `devtools-closed` (main), `renderer-node-unreachable` (renderer), `worker-no-node` (worker, detects `nodeIntegrationInWorker`), and `node-child-capabilities` (node-child, informational).
 
-The CLI `scan` command provisions a target, runs the suite, prints a report, and tears the target down, exiting non-zero when a probe fails.
+Two runners:
+
+- `run_suite` drives `main` and `renderer` probes over the hook and returns a report. It skips probes in other realms.
+- `run_realm_suite` enumerates every realm instance in the target (main, each window renderer, each worker, each node utilityProcess child) and runs each probe against all matching instances. Worker realms require the app launched with `--remote-debugging-port`; node-child realms require injecting with `inspectChildren`. Info-severity probes gather data and do not gate the verdict. Results are keyed by realm instance.
+
+The CLI `scan` command provisions a target, runs the main and renderer suite, prints a report, and tears the target down, exiting non-zero when a probe fails.
 
 ## Injection
 
@@ -136,7 +141,7 @@ The server exposes the core over stdio. stdout carries JSON-RPC only; core loggi
 - CDP (remote transport): `rdp_connect`, `rdp_targets`, `rdp_attach`, `rdp_send`, `rdp_events`, `rdp_close`
 - Bug-finder recipes: `screenshot`, `capture_dom`, `intercept_once`
 - Process lifecycle: `launch_app`, `stop_app`, `list_processes`, `get_process_logs`, `provision`, `deprovision`
-- Probes: `list_probes`, `run_probe`, `run_suite`
+- Probes: `list_probes`, `run_probe`, `run_suite`, `run_realm_suite`
 - Fleet: `fleet_sessions`
 
 Target resolution accepts a known session `uuid` or explicit `ip`, `port`, and `token`. When a fleet relay is active and a uuid is registered there, it is driven over the relay automatically.
