@@ -103,5 +103,28 @@ export function createControlClient() {
     throw new Error(`Timed out waiting for job ${jobId}`)
   }
 
-  return { info, contexts, exec, result, run }
+  // DevTools Protocol passthrough. attach a CDP session to a context (a
+  // webContents via its debugger, or main via node inspector), send raw CDP
+  // commands, poll buffered CDP events by cursor, and detach. This is the
+  // master key: Runtime, Network, Fetch, Debugger, HeapProfiler, Target, etc.
+  const cdp = {
+    async attach(target, context) {
+      return request(target, '/cdp/attach', { method: 'POST', body: { context } })
+    },
+    async send(target, session, method, params) {
+      return request(target, '/cdp/send', { method: 'POST', body: { session, method, params } })
+    },
+    async events(target, session, since = 0) {
+      const q = `session=${encodeURIComponent(session)}&since=${Number(since) || 0}`
+      return request(target, `/cdp/events?${q}`)
+    },
+    async detach(target, session) {
+      return request(target, '/cdp/detach', { method: 'POST', body: { session } })
+    },
+    async sessions(target) {
+      return request(target, '/cdp/sessions')
+    }
+  }
+
+  return { info, contexts, exec, result, run, cdp }
 }

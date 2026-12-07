@@ -346,6 +346,145 @@ const hook = {
           return 'wc:' + w.webContents.id;
       };
 
+      // Read and parse a JSON request body.
+      const readJsonBody = (req) => new Promise((resolve, reject) => {
+          let body = '';
+          req.on('data', (c) => { body += c.toString(); });
+          req.on('end', () => {
+              try {
+                  resolve(body ? JSON.parse(body) : {});
+              } catch (e) {
+                  reject(new Error('invalid JSON body: ' + e.message));
+              }
+          });
+          req.on('error', reject);
+      });
+
+      const withTimeout = (promise, ms, label) => Promise.race([
+          promise,
+          new Promise((_, reject) => setTimeout(() => reject(new Error((label || 'operation') + ' timed out after ' + ms + 'ms')), ms))
+      ]);
+
+      // ----------------------------------------------------------------------
+      // CDP broker (the master key).
+      //
+      // Attaches the DevTools Protocol to any realm: webContents.debugger for a
+      // renderer, node's inspector for the main process. Commands and events
+      // flow through one uniform interface, so an agent can drive Runtime,
+      // Network, Fetch, Debugger, HeapProfiler, Target and the rest against any
+      // target, including ones with no devtools affordance. Events are buffered
+      // per session and polled with a cursor.
+      // ----------------------------------------------------------------------
+      const cdp = (() => {
+          const sessions = new Map();
+          const MAX_EVENTS = 2000;
+
+          const pushEvent = (s, method, params) => {
+              s.seq += 1;
+              s.events.push({ seq: s.seq, method: method, params: params, ts: Date.now() });
+              if (s.events.length > MAX_EVENTS) {
+                  s.events.shift();
+                  s.dropped += 1;
+              }
+          };
+
+          const attachWc = (wc, contextId) => {
+              if (wc.debugger.isAttached()) {
+                  throw new Error('a debugger is already attached to ' + contextId + ' (devtools open or another session). Detach it first.');
+              }
+              wc.debugger.attach('1.3');
+              const id = 'cdp:' + utils.generateJobId();
+              const s = { id: id, context: contextId, kind: 'wc', events: [], seq: 0, dropped: 0, detached: false };
+              const onMessage = (event, method, params) => pushEvent(s, method, params);
+              const onDetach = (event, reason) => {
+                  pushEvent(s, '__spektros.detached', { reason: reason });
+                  s.detached = true;
+              };
+              wc.debugger.on('message', onMessage);
+              wc.debugger.on('detach', onDetach);
+              s.send = (method, params) => wc.debugger.sendCommand(method, params || {});
+              s.detach = () => {
+                  try { wc.debugger.removeListener('message', onMessage); } catch (e) {}
+                  try { wc.debugger.removeListener('detach', onDetach); } catch (e) {}
+                  try { if (wc.debugger.isAttached()) wc.debugger.detach(); } catch (e) {}
+              };
+              sessions.set(id, s);
+              return s;
+          };
+
+          const attachMain = (contextId) => {
+              let inspector;
+              try {
+                  inspector = require('inspector');
+              } catch (e) {
+                  throw new Error('node inspector module unavailable in this process');
+              }
+              const session = new inspector.Session();
+              session.connect();
+              const id = 'cdp:' + utils.generateJobId();
+              const s = { id: id, context: contextId, kind: 'main', events: [], seq: 0, dropped: 0, detached: false };
+              const onNotif = (msg) => pushEvent(s, msg.method, msg.params);
+              session.on('inspectorNotification', onNotif);
+              s.send = (method, params) => new Promise((resolve, reject) => {
+                  session.post(method, params || {}, (err, result) => {
+                      if (err) reject(err instanceof Error ? err : new Error(err.message || utils.safeStringify(err)));
+                      else resolve(result);
+                  });
+              });
+              s.detach = () => {
+                  try { session.removeListener('inspectorNotification', onNotif); } catch (e) {}
+                  try { session.disconnect(); } catch (e) {}
+              };
+              sessions.set(id, s);
+              return s;
+          };
+
+          return {
+              attach: (contextId) => {
+                  const resolved = resolveContext(contextId);
+                  if (resolved.kind === 'main') return attachMain('main');
+                  if (resolved.kind === 'frame') {
+                      throw new Error("attach the frame's webContents instead; CDP attaches per webContents, then reach the frame via Target/Runtime execution contexts");
+                  }
+                  return attachWc(resolved.wc, contextId);
+              },
+              send: (sessionId, method, params) => {
+                  const s = sessions.get(sessionId);
+                  if (!s) throw new Error('no such cdp session: ' + sessionId);
+                  if (!method) throw new Error('method is required (e.g. Runtime.evaluate)');
+                  return withTimeout(Promise.resolve().then(() => s.send(method, params)), CONFIG.JOB_TIMEOUT, 'cdp ' + method);
+              },
+              events: (sessionId, since) => {
+                  const s = sessions.get(sessionId);
+                  if (!s) throw new Error('no such cdp session: ' + sessionId);
+                  const from = Number(since) || 0;
+                  return {
+                      session: sessionId,
+                      cursor: s.seq,
+                      dropped: s.dropped,
+                      detached: s.detached,
+                      events: s.events.filter((e) => e.seq > from)
+                  };
+              },
+              detach: (sessionId) => {
+                  const s = sessions.get(sessionId);
+                  if (!s) throw new Error('no such cdp session: ' + sessionId);
+                  s.detach();
+                  sessions.delete(sessionId);
+                  return { detached: true, session: sessionId };
+              },
+              list: () => [...sessions.values()].map((s) => ({
+                  session: s.id,
+                  context: s.context,
+                  kind: s.kind,
+                  cursor: s.seq,
+                  dropped: s.dropped,
+                  detached: s.detached,
+                  bufferedEvents: s.events.length
+              }))
+          };
+      })();
+
       // App info collector
       const getAppInfo = () => {
           try {
@@ -639,6 +778,62 @@ const hook = {
                   }
 
 
+                  else if (req.method === 'POST' && path === '/cdp/attach') {
+                      let payload;
+                      try { payload = await readJsonBody(req); }
+                      catch (e) { res.writeHead(400); res.end(utils.safeStringify({ error: e.message })); return; }
+                      try {
+                          const s = cdp.attach(payload.context || 'main');
+                          utils.logRequest('POST', '/cdp/attach');
+                          res.writeHead(200);
+                          res.end(utils.safeStringify({ session: s.id, context: s.context, kind: s.kind }));
+                      } catch (e) {
+                          res.writeHead(400); res.end(utils.safeStringify({ error: e.message }));
+                      }
+                  }
+
+
+                  else if (req.method === 'POST' && path === '/cdp/send') {
+                      let payload;
+                      try { payload = await readJsonBody(req); }
+                      catch (e) { res.writeHead(400); res.end(utils.safeStringify({ error: e.message })); return; }
+                      try {
+                          const result = await cdp.send(payload.session, payload.method, payload.params);
+                          res.writeHead(200);
+                          res.end(utils.safeStringify({ session: payload.session, method: payload.method, result: result }));
+                      } catch (e) {
+                          res.writeHead(400); res.end(utils.safeStringify({ error: e.message }));
+                      }
+                  }
+
+
+                  else if (req.method === 'GET' && path === '/cdp/events') {
+                      try {
+                          const out = cdp.events(url.searchParams.get('session'), url.searchParams.get('since'));
+                          res.writeHead(200); res.end(utils.safeStringify(out));
+                      } catch (e) {
+                          res.writeHead(400); res.end(utils.safeStringify({ error: e.message }));
+                      }
+                  }
+
+
+                  else if (req.method === 'POST' && path === '/cdp/detach') {
+                      let payload;
+                      try { payload = await readJsonBody(req); }
+                      catch (e) { res.writeHead(400); res.end(utils.safeStringify({ error: e.message })); return; }
+                      try {
+                          res.writeHead(200); res.end(utils.safeStringify(cdp.detach(payload.session)));
+                      } catch (e) {
+                          res.writeHead(400); res.end(utils.safeStringify({ error: e.message }));
+                      }
+                  }
+
+
+                  else if (req.method === 'GET' && path === '/cdp/sessions') {
+                      res.writeHead(200); res.end(utils.safeStringify({ sessions: cdp.list() }));
+                  }
+
+
                   else {
                       res.writeHead(404);
                       res.end(utils.safeStringify({
@@ -647,7 +842,12 @@ const hook = {
                               'GET /info',
                               'GET /contexts',
                               'POST /console',
-                              'GET /result/:jobId'
+                              'GET /result/:jobId',
+                              'POST /cdp/attach',
+                              'POST /cdp/send',
+                              'GET /cdp/events',
+                              'POST /cdp/detach',
+                              'GET /cdp/sessions'
                           ]
                       }));
                   }
@@ -677,6 +877,7 @@ const hook = {
                   console.log(\`[SPEKTROS-HOOK]   GET  /contexts - Enumerate execution contexts\`);
                   console.log(\`[SPEKTROS-HOOK]   POST /console - Execute code (data: base64, process|context, world)\`);
                   console.log(\`[SPEKTROS-HOOK]   GET  /result/:jobId - Retrieve execution results\`);
+                  console.log(\`[SPEKTROS-HOOK]   POST /cdp/attach|send|detach, GET /cdp/events|sessions - DevTools Protocol\`);
               });
 
               server.on('error', (error) => {

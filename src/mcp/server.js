@@ -438,6 +438,84 @@ server.registerTool(
 )
 
 server.registerTool(
+  'cdp_attach',
+  {
+    title: 'CDP attach',
+    description:
+      'Attach a Chrome DevTools Protocol session to a context: a webContents via its debugger, or main via the node inspector. Returns a session id for cdp_send/cdp_events. This is the master key, giving full CDP (Runtime, Network, Fetch, Debugger, HeapProfiler, Profiler, Target, DOM, Page). Only one debugger client may attach to a webContents at a time; detach devtools first if attach fails.',
+    inputSchema: {
+      ...targetShape,
+      context: z
+        .string()
+        .optional()
+        .describe('context id to attach (default main); a wc:<id> or main')
+    }
+  },
+  tool(async ({ context, ...target }) =>
+    control.cdp.attach(resolveTarget(target), context || 'main')
+  )
+)
+
+server.registerTool(
+  'cdp_send',
+  {
+    title: 'CDP send',
+    description:
+      'Send one raw CDP command on an attached session and return its result. Example: method Runtime.evaluate with params {expression, returnByValue:true}. Enable a domain (e.g. Network.enable, Fetch.enable, Debugger.enable) before expecting its events via cdp_events.',
+    inputSchema: {
+      ...targetShape,
+      session: z.string().describe('session id from cdp_attach'),
+      method: z.string().describe('CDP method, e.g. Runtime.evaluate'),
+      params: z.record(z.string(), z.any()).optional().describe('CDP command params object')
+    }
+  },
+  tool(async ({ session, method, params, ...target }) =>
+    control.cdp.send(resolveTarget(target), session, method, params || {})
+  )
+)
+
+server.registerTool(
+  'cdp_events',
+  {
+    title: 'CDP events',
+    description:
+      'Poll buffered CDP events (domain notifications) for a session since a cursor. Returns the events with seq > since and a new cursor; dropped reports events evicted from the bounded buffer. Attach, enable the domain, act, then poll.',
+    inputSchema: {
+      ...targetShape,
+      session: z.string().describe('session id from cdp_attach'),
+      since: z.number().optional().describe('return events with seq greater than this (default 0)')
+    }
+  },
+  tool(async ({ session, since, ...target }) =>
+    control.cdp.events(resolveTarget(target), session, since || 0)
+  )
+)
+
+server.registerTool(
+  'cdp_detach',
+  {
+    title: 'CDP detach',
+    description:
+      'Detach a CDP session and free its buffer. Always detach webContents sessions when done so devtools and other clients can attach.',
+    inputSchema: {
+      ...targetShape,
+      session: z.string().describe('session id from cdp_attach')
+    }
+  },
+  tool(async ({ session, ...target }) => control.cdp.detach(resolveTarget(target), session))
+)
+
+server.registerTool(
+  'cdp_sessions',
+  {
+    title: 'CDP sessions',
+    description: 'List active CDP sessions on a target with their context, kind and event cursor.',
+    inputSchema: { ...targetShape }
+  },
+  tool(async (args) => control.cdp.sessions(resolveTarget(args)))
+)
+
+server.registerTool(
   'launch_app',
   {
     title: 'Launch app',
