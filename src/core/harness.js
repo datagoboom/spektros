@@ -120,6 +120,11 @@ export function createHarness({ config, injector, launcher, control, callHome, s
     userDataDir = null,
     timeout = 30000,
     enableCallHome = true,
+    enableFleet = false,
+    fleetHost,
+    fleetPort,
+    inspectChildren = false,
+    inspectBase,
     debugHost,
     debugPort
   }) {
@@ -136,7 +141,12 @@ export function createHarness({ config, injector, launcher, control, callHome, s
       callHomePort: config.callHomePort,
       callHomeInterval: config.callHomeInterval,
       jobTimeout: config.jobTimeout,
-      enableCallHome
+      enableCallHome,
+      enableFleet,
+      fleetHost: fleetHost || config.callHomeHost,
+      fleetPort: fleetPort || config.callHomePort,
+      inspectChildren,
+      inspectBase: inspectBase || 9500
     })
 
     const launched = await launch({
@@ -149,13 +159,19 @@ export function createHarness({ config, injector, launcher, control, callHome, s
       userDataDir,
       waitForBeacon: true,
       timeout,
-      meta: { asarPath, backupPath: injected.backupPath }
+      meta: {
+        asarPath,
+        backupPath: injected.backupPath,
+        restorePath: injected.injectedPath || asarPath,
+        mode: injected.mode
+      }
     })
 
     return {
       uuid: injected.uuid,
       token: injected.token,
       injectedFile: injected.injectedFile,
+      mode: injected.mode,
       backupPath: injected.backupPath,
       ...launched
     }
@@ -168,9 +184,10 @@ export function createHarness({ config, injector, launcher, control, callHome, s
 
     let asarRestored = false
     const meta = stopped.meta || {}
-    if (restoreAsar && meta.asarPath && meta.backupPath) {
+    const restoreTarget = meta.restorePath || meta.asarPath
+    if (restoreAsar && restoreTarget && meta.backupPath) {
       try {
-        await injector.restoreBackup(meta.backupPath, meta.asarPath)
+        await injector.restoreBackup(meta.backupPath, restoreTarget)
         asarRestored = true
       } catch {
         asarRestored = false

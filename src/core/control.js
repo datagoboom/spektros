@@ -15,6 +15,26 @@ function baseUrl(target) {
 }
 
 async function request(target, path, { method = 'GET', body, signal } = {}) {
+  // Fleet transport: route through the dial-out relay instead of a direct
+  // socket. Same control contract, so every verb below works unchanged.
+  if (target && target.fleet) {
+    const relayed = await target.fleet.send(target.uuid, { method, path, body })
+    let parsed
+    try {
+      parsed = relayed.body ? JSON.parse(relayed.body) : null
+    } catch {
+      parsed = relayed.body
+    }
+    if (!relayed.status || relayed.status >= 400) {
+      const message = parsed && parsed.error ? parsed.error : `HTTP ${relayed.status || 0}`
+      const error = new Error(message)
+      error.status = relayed.status || 0
+      error.body = parsed
+      throw error
+    }
+    return parsed
+  }
+
   const res = await fetch(`${baseUrl(target)}${path}`, {
     method,
     headers: {
@@ -49,14 +69,42 @@ export function createControlClient() {
     return request(target, '/info')
   }
 
+  // Capability manifest: hook version, contract generation, feature flags,
+  // event channels and routes. Lets a caller discover what a target supports
+  // before driving it, which matters across a fleet of mixed hook versions.
+  async function manifest(target) {
+    return request(target, '/manifest')
+  }
+
+  // Enumerate the target's execution contexts (the realm graph): main, every
+  // webContents (windows, webviews, browserViews, devtools) and their
+  // subframes, each with a stable id usable as the `context` of exec/run.
+  async function contexts(target, { targets = false } = {}) {
+    const res = await request(target, `/contexts${targets ? '?targets=1' : ''}`)
+    return res && res.contexts ? res.contexts : res
+  }
+
+  // Node children (utilityProcess) that were forked with an inspector port.
+  // Each entry's port is a node inspector endpoint a remote CDP client can
+  // drive. Empty unless the hook was injected with child inspection enabled.
+  async function children(target) {
+    return request(target, '/children')
+  }
+
   // Queue code for execution. The hook always base64-decodes the payload, so
-  // the code is always encoded here. Returns { jobId, status, process }.
-  async function exec(target, code, process = 'renderer') {
-    if (!['main', 'renderer'].includes(process)) {
+  // the code is always encoded here. `process` is the legacy selector
+  // (main|renderer); pass options.context to target a specific realm by id and
+  // options.world ('main'|'isolated'|<number>) to pick a renderer world.
+  // Returns { jobId, status, process, context }.
+  async function exec(target, code, process = 'renderer', options = {}) {
+    if (!options.context && !['main', 'renderer'].includes(process)) {
       throw new Error('process must be "main" or "renderer"')
     }
     const data = Buffer.from(String(code)).toString('base64')
-    return request(target, '/console', { method: 'POST', body: { data, process } })
+    const body = { data, process }
+    if (options.context) body.context = options.context
+    if (options.world !== undefined) body.world = options.world
+    return request(target, '/console', { method: 'POST', body })
   }
 
   // Fetch a job result. A pending job is returned without being consumed;
@@ -70,7 +118,7 @@ export function createControlClient() {
   async function run(target, code, process = 'renderer', options = {}) {
     const { timeout = DEFAULT_TIMEOUT, pollInterval = DEFAULT_POLL_INTERVAL } = options
 
-    const { jobId } = await exec(target, code, process)
+    const { jobId } = await exec(target, code, process, options)
     if (!jobId) {
       throw new Error('Hook did not return a jobId')
     }
@@ -89,5 +137,42 @@ export function createControlClient() {
     throw new Error(`Timed out waiting for job ${jobId}`)
   }
 
-  return { info, exec, result, run }
+  // Poll the hook's event bus by cursor: context lifecycle and console output
+  // across every realm. channels optionally filters (e.g. ['console']). Hold
+  // GET /events/stream directly for SSE push (used by the GUI); over MCP this
+  // poll is the right fit.
+  async function events(target, { since = 0, channels } = {}) {
+    const q = new URLSearchParams()
+    q.set('since', String(Number(since) || 0))
+    if (channels) q.set('channels', Array.isArray(channels) ? channels.join(',') : String(channels))
+    return request(target, `/events?${q.toString()}`)
+  }
+
+  // DevTools Protocol passthrough. attach a CDP session to a context (a
+  // webContents via its debugger, or main via node inspector), send raw CDP
+  // commands, poll buffered CDP events by cursor, and detach. This is the
+  // master key: Runtime, Network, Fetch, Debugger, HeapProfiler, Target, etc.
+  const cdp = {
+    async attach(target, context) {
+      return request(target, '/cdp/attach', { method: 'POST', body: { context } })
+    },
+    async send(target, session, method, params, cdpSession) {
+      return request(target, '/cdp/send', {
+        method: 'POST',
+        body: { session, method, params, cdpSession }
+      })
+    },
+    async events(target, session, since = 0) {
+      const q = `session=${encodeURIComponent(session)}&since=${Number(since) || 0}`
+      return request(target, `/cdp/events?${q}`)
+    },
+    async detach(target, session) {
+      return request(target, '/cdp/detach', { method: 'POST', body: { session } })
+    },
+    async sessions(target) {
+      return request(target, '/cdp/sessions')
+    }
+  }
+
+  return { info, manifest, contexts, children, exec, result, run, events, cdp }
 }

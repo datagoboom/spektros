@@ -5,7 +5,7 @@
 console.log = (...args) => console.error(...args)
 console.warn = (...args) => console.error(...args)
 
-import { existsSync } from 'fs'
+import { existsSync, writeFileSync } from 'fs'
 import { resolve, sep } from 'path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
@@ -16,12 +16,15 @@ import {
   createConfig,
   asar,
   CallHomeServer,
+  FleetServer,
   createControlClient,
   createInjector,
   createLauncher,
   createHarness,
   createSessionStore,
   createProbeRegistry,
+  createCdpTools,
+  createCdpClient,
   runProbe,
   runSuite
 } from '../core/index.js'
@@ -47,6 +50,34 @@ callHome.on('beacon', (appInfo) => store.upsertBeacon(appInfo))
 
 const harness = createHarness({ config, injector, launcher, control, callHome, store })
 const probes = createProbeRegistry()
+const cdptools = createCdpTools(control)
+
+// Remote CDP clients (browser DevTools endpoint), keyed by host:port.
+const rdpClients = new Map()
+function rdpKey(host, port) {
+  return `${host || '127.0.0.1'}:${port}`
+}
+function getRdp({ host, port }) {
+  if (!port) throw new Error('port is required')
+  const c = rdpClients.get(rdpKey(host, port))
+  if (!c) throw new Error(`no rdp connection for ${rdpKey(host, port)}; call rdp_connect first`)
+  return c
+}
+
+// Optional fleet dial-out relay: when SPEKTROS_FLEET_PORT is set, dial-out
+// hooks register here and are driven over the outbound channel.
+let fleet = null
+if (process.env.SPEKTROS_FLEET_PORT) {
+  fleet = new FleetServer({
+    host: config.callHomeHost,
+    port: Number(process.env.SPEKTROS_FLEET_PORT)
+  })
+  fleet.on('register', ({ uuid, token }) => {
+    if (token) store.recordInjection(uuid, token)
+  })
+}
+const fleetHost = config.callHomeHost
+const fleetPort = fleet ? fleet.port : null
 
 // Result helpers. Everything is returned as pretty JSON text, which is the
 // most legible form for an agent reading tool output.
@@ -85,6 +116,11 @@ async function withExtract(asarPath, fn) {
 // Resolve a control target from either a known session uuid or explicit
 // coordinates. Explicit fields override the session's when both are present.
 function resolveTarget({ uuid, ip, port, token }) {
+  // Prefer the fleet dial-out transport when the uuid is registered there and
+  // no explicit direct coordinates were given.
+  if (uuid && !ip && !port && !token && fleet && fleet.isConnected(uuid)) {
+    return fleet.target(uuid)
+  }
   if (uuid) {
     const s = store.get(uuid)
     if (!s) {
@@ -273,7 +309,11 @@ server.registerTool(
     description:
       'Inject the Spektros control hook into an ASAR. Returns the session uuid and control token. A backup of the original ASAR is made automatically. The app must be launched manually; it will call home to this server.',
     inputSchema: {
-      asarPath: z.string().describe('absolute path to the .asar file to inject into'),
+      asarPath: z
+        .string()
+        .describe(
+          'absolute path to the target: an .asar file, or an unpacked app directory / main script (ESM targets are supported via a require shim)'
+        ),
       uuid: z.string().optional().describe('session uuid to use (generated when omitted)'),
       customTarget: z
         .string()
@@ -285,7 +325,23 @@ server.registerTool(
       debugPort: z.number().optional().describe('control-server port (default 10100)'),
       callHomeHost: z.string().optional().describe('call-home host (defaults to this server)'),
       callHomePort: z.number().optional().describe('call-home port (defaults to this server)'),
-      enableCallHome: z.boolean().optional().describe('emit call-home beacons (default true)')
+      enableCallHome: z.boolean().optional().describe('emit call-home beacons (default true)'),
+      enableFleet: z
+        .boolean()
+        .optional()
+        .describe('dial out to the fleet relay for NAT-friendly control (default false)'),
+      fleetHost: z.string().optional().describe('fleet relay host (defaults to this server)'),
+      fleetPort: z.number().optional().describe('fleet relay port (defaults to this server)'),
+      inspectChildren: z
+        .boolean()
+        .optional()
+        .describe(
+          'patch utilityProcess.fork so node children (e.g. an extension host) open inspectors (default false)'
+        ),
+      inspectBase: z
+        .number()
+        .optional()
+        .describe('base inspector port for node children (default 9500)')
     }
   },
   tool(
@@ -297,7 +353,12 @@ server.registerTool(
       debugPort,
       callHomeHost,
       callHomePort,
-      enableCallHome
+      enableCallHome,
+      enableFleet,
+      fleetHost: fleetHostArg,
+      fleetPort: fleetPortArg,
+      inspectChildren,
+      inspectBase
     }) => {
       requireAsar(asarPath)
       const id = uuid || uuidv4()
@@ -311,7 +372,12 @@ server.registerTool(
         callHomePort: callHomePort || config.callHomePort,
         callHomeInterval: config.callHomeInterval,
         jobTimeout: config.jobTimeout,
-        enableCallHome: enableCallHome ?? true
+        enableCallHome: enableCallHome ?? true,
+        enableFleet: enableFleet ?? false,
+        fleetHost: fleetHostArg || fleetHost,
+        fleetPort: fleetPortArg || fleetPort || config.callHomePort,
+        inspectChildren: inspectChildren ?? false,
+        inspectBase: inspectBase || 9500
       })
       store.recordInjection(result.uuid, result.token)
       return {
@@ -393,27 +459,372 @@ server.registerTool(
 )
 
 server.registerTool(
+  'list_node_children',
+  {
+    title: 'List node children',
+    description:
+      "List the target's node utilityProcess children that were forked with an inspector port (requires injecting with inspectChildren). Each entry's port is a node inspector endpoint; connect with rdp_connect {port} and drive it with rdp_send Runtime.evaluate to reach that child's Node context (require, process, fs, child_process). This is how the extension host and similar utility children are reached.",
+    inputSchema: { ...targetShape }
+  },
+  tool(async (args) => control.children(resolveTarget(args)))
+)
+
+server.registerTool(
+  'manifest',
+  {
+    title: 'Capability manifest',
+    description:
+      "Fetch a running target's capability manifest: hook version, contract generation, feature flags (contextGraph, isolatedWorlds, cdp, nodeInspector, events), event channels and routes. Check this before driving a target, especially across a fleet of mixed hook versions.",
+    inputSchema: { ...targetShape }
+  },
+  tool(async (args) => control.manifest(resolveTarget(args)))
+)
+
+server.registerTool(
+  'list_contexts',
+  {
+    title: 'List contexts',
+    description:
+      "Enumerate a running target's execution contexts (the realm graph): the node main process, every webContents (windows, webviews, browserViews, devtools, background pages) and their subframes, plus utilityProcess/GPU children (enumerated but not debugger-reachable). Stable ids: main, wc:<id>, wc:<id>/frame:<fid>, proc:<pid>. Pass an id as run_code's context. Set includeTargets to also list CDP worker/service-worker/OOP-iframe targets (id wc:<id>#target:<targetId>) that the Electron enumeration cannot see.",
+    inputSchema: {
+      ...targetShape,
+      includeTargets: z
+        .boolean()
+        .optional()
+        .describe('also enumerate CDP worker / service-worker / OOP-iframe targets')
+    }
+  },
+  tool(async ({ includeTargets, ...target }) => ({
+    contexts: await control.contexts(resolveTarget(target), { targets: !!includeTargets })
+  }))
+)
+
+server.registerTool(
   'run_code',
   {
     title: 'Run code',
     description:
-      'Execute JavaScript inside a running injected app and return the result. Runs in the renderer by default; use process=main for the main process.',
+      'Execute JavaScript inside a running injected app and return the result. By default runs in the renderer (focused window); use process=main for the node main process. To target any other realm, pass context (an id from list_contexts, e.g. a webview or iframe) and optionally world (main|isolated|<number>) to run in a renderer isolated world such as the preload/bridge world.',
     inputSchema: {
       ...targetShape,
       code: z.string().describe('JavaScript to execute; its return value is captured'),
       process: z
         .enum(['main', 'renderer'])
         .optional()
-        .describe('target process (default renderer)'),
+        .describe('legacy process selector (default renderer); ignored when context is given'),
+      context: z
+        .string()
+        .optional()
+        .describe('context id from list_contexts (main, wc:<id>, wc:<id>/frame:<fid>)'),
+      world: z
+        .union([z.enum(['main', 'isolated']), z.number()])
+        .optional()
+        .describe('renderer world: main (page), isolated, or a numeric world id'),
       timeout: z.number().optional().describe('ms to wait for a result (default 10000)')
     }
   },
-  tool(async ({ code, process, timeout, ...target }) => {
+  tool(async ({ code, process, context, world, timeout, ...target }) => {
     const job = await control.run(resolveTarget(target), code, process || 'renderer', {
+      context,
+      world,
       timeout: timeout || config.jobTimeout
     })
     return job
   })
+)
+
+server.registerTool(
+  'get_events',
+  {
+    title: 'Get events',
+    description:
+      'Poll the target\'s event bus by cursor. Streams context lifecycle (context.created, context.navigated, context.destroyed, context.gone) and console output from every webContents, so you see new webviews, navigations, crashes and page logs without attaching CDP or polling each realm. Returns events with seq > since and a new cursor; pass channels to filter (e.g. ["console"]).',
+    inputSchema: {
+      ...targetShape,
+      since: z.number().optional().describe('return events with seq greater than this (default 0)'),
+      channels: z
+        .array(z.string())
+        .optional()
+        .describe(
+          'filter to these channels (console, context.created, context.navigated, context.destroyed, context.gone)'
+        )
+    }
+  },
+  tool(async ({ since, channels, ...target }) =>
+    control.events(resolveTarget(target), { since: since || 0, channels })
+  )
+)
+
+server.registerTool(
+  'cdp_attach',
+  {
+    title: 'CDP attach',
+    description:
+      'Attach a Chrome DevTools Protocol session to a context: a webContents via its debugger, or main via the node inspector. Returns a session id for cdp_send/cdp_events. This is the master key, giving full CDP (Runtime, Network, Fetch, Debugger, HeapProfiler, Profiler, Target, DOM, Page). Only one debugger client may attach to a webContents at a time; detach devtools first if attach fails.',
+    inputSchema: {
+      ...targetShape,
+      context: z
+        .string()
+        .optional()
+        .describe('context id to attach (default main); a wc:<id> or main')
+    }
+  },
+  tool(async ({ context, ...target }) =>
+    control.cdp.attach(resolveTarget(target), context || 'main')
+  )
+)
+
+server.registerTool(
+  'cdp_send',
+  {
+    title: 'CDP send',
+    description:
+      'Send one raw CDP command on an attached session and return its result. Example: method Runtime.evaluate with params {expression, returnByValue:true}. Enable a domain (e.g. Network.enable, Fetch.enable, Debugger.enable) before expecting its events via cdp_events.',
+    inputSchema: {
+      ...targetShape,
+      session: z.string().describe('session id from cdp_attach'),
+      method: z.string().describe('CDP method, e.g. Runtime.evaluate'),
+      params: z.record(z.string(), z.any()).optional().describe('CDP command params object'),
+      cdpSession: z
+        .string()
+        .optional()
+        .describe(
+          'CDP sessionId of a sub-target (worker/OOP-iframe) to route this command into (from Target.attachToTarget). Only valid on a webContents session. NOTE: current Electron does not round-trip sub-session responses via webContents.debugger, so this is best-effort; reliable sub-target execution needs a --remote-debugging-port CDP transport.'
+        )
+    }
+  },
+  tool(async ({ session, method, params, cdpSession, ...target }) =>
+    control.cdp.send(resolveTarget(target), session, method, params || {}, cdpSession)
+  )
+)
+
+server.registerTool(
+  'cdp_events',
+  {
+    title: 'CDP events',
+    description:
+      'Poll buffered CDP events (domain notifications) for a session since a cursor. Returns the events with seq > since and a new cursor; dropped reports events evicted from the bounded buffer. Attach, enable the domain, act, then poll.',
+    inputSchema: {
+      ...targetShape,
+      session: z.string().describe('session id from cdp_attach'),
+      since: z.number().optional().describe('return events with seq greater than this (default 0)')
+    }
+  },
+  tool(async ({ session, since, ...target }) =>
+    control.cdp.events(resolveTarget(target), session, since || 0)
+  )
+)
+
+server.registerTool(
+  'cdp_detach',
+  {
+    title: 'CDP detach',
+    description:
+      'Detach a CDP session and free its buffer. Always detach webContents sessions when done so devtools and other clients can attach.',
+    inputSchema: {
+      ...targetShape,
+      session: z.string().describe('session id from cdp_attach')
+    }
+  },
+  tool(async ({ session, ...target }) => control.cdp.detach(resolveTarget(target), session))
+)
+
+server.registerTool(
+  'cdp_sessions',
+  {
+    title: 'CDP sessions',
+    description: 'List active CDP sessions on a target with their context, kind and event cursor.',
+    inputSchema: { ...targetShape }
+  },
+  tool(async (args) => control.cdp.sessions(resolveTarget(args)))
+)
+
+const rdpShape = {
+  host: z.string().optional().describe('DevTools endpoint host (default 127.0.0.1)'),
+  port: z.number().describe('the --remote-debugging-port the app was launched with')
+}
+
+server.registerTool(
+  'rdp_connect',
+  {
+    title: 'RDP connect',
+    description:
+      "Connect a CDP client to an app's browser DevTools endpoint (the app must have been launched with --remote-debugging-port=<port> --remote-allow-origins=*). This transport supports flattened multi-session CDP, so unlike the in-hook debugger it can drive sub-targets: renderer workers, service workers, and out-of-process iframes. Use rdp_targets then rdp_attach then rdp_send.",
+    inputSchema: { ...rdpShape }
+  },
+  tool(async ({ host, port }) => {
+    const key = rdpKey(host, port)
+    let c = rdpClients.get(key)
+    if (!c || !c.isConnected()) {
+      c = createCdpClient()
+      const info = await c.connect({ host: host || '127.0.0.1', port })
+      rdpClients.set(key, c)
+      return { connection: key, ...info }
+    }
+    return { connection: key, ...(c.browser() || {}), note: 'already connected' }
+  })
+)
+
+server.registerTool(
+  'rdp_targets',
+  {
+    title: 'RDP targets',
+    description:
+      'List all CDP targets from the browser endpoint (pages, iframes, workers, service_workers, shared_workers, browser). Each has a targetId to pass to rdp_attach.',
+    inputSchema: { ...rdpShape }
+  },
+  tool(async ({ host, port }) => ({ targets: await getRdp({ host, port }).getTargets() }))
+)
+
+server.registerTool(
+  'rdp_attach',
+  {
+    title: 'RDP attach',
+    description:
+      'Attach a flattened session to a target (by targetId from rdp_targets) and return its sessionId. Pass that sessionId to rdp_send to run commands inside that realm (e.g. a worker).',
+    inputSchema: { ...rdpShape, targetId: z.string().describe('targetId from rdp_targets') }
+  },
+  tool(async ({ host, port, targetId }) => ({
+    sessionId: await getRdp({ host, port }).attach(targetId)
+  }))
+)
+
+server.registerTool(
+  'rdp_send',
+  {
+    title: 'RDP send',
+    description:
+      'Send a raw CDP command over the remote transport. Omit sessionId for the browser session; pass a sessionId from rdp_attach to run inside that sub-target (this is what actually reaches worker/iframe execution). Example: Runtime.evaluate with {expression, returnByValue:true}.',
+    inputSchema: {
+      ...rdpShape,
+      method: z.string().describe('CDP method, e.g. Runtime.evaluate'),
+      params: z.record(z.string(), z.any()).optional().describe('CDP command params'),
+      sessionId: z.string().optional().describe('sub-target sessionId from rdp_attach')
+    }
+  },
+  tool(async ({ host, port, method, params, sessionId }) =>
+    getRdp({ host, port }).send(method, params || {}, sessionId)
+  )
+)
+
+server.registerTool(
+  'rdp_events',
+  {
+    title: 'RDP events',
+    description:
+      'Poll buffered CDP events received over the remote transport since a cursor (each carries its sessionId). Enable a domain first (e.g. Runtime.enable, Target.setDiscoverTargets).',
+    inputSchema: { ...rdpShape, since: z.number().optional().describe('events with seq > since') }
+  },
+  tool(async ({ host, port, since }) => getRdp({ host, port }).events(since || 0))
+)
+
+server.registerTool(
+  'rdp_close',
+  {
+    title: 'RDP close',
+    description: 'Close a remote CDP connection.',
+    inputSchema: { ...rdpShape }
+  },
+  tool(async ({ host, port }) => {
+    const key = rdpKey(host, port)
+    const c = rdpClients.get(key)
+    if (c) {
+      c.close()
+      rdpClients.delete(key)
+    }
+    return { closed: true, connection: key }
+  })
+)
+
+server.registerTool(
+  'fleet_sessions',
+  {
+    title: 'Fleet sessions',
+    description:
+      'List hooks connected over the fleet dial-out relay (uuid, app, last seen, queue depth). Empty when the relay is not enabled (set SPEKTROS_FLEET_PORT). These are driven by uuid like any session; the control transport routes through the relay automatically.',
+    inputSchema: {}
+  },
+  tool(async () => ({
+    enabled: !!fleet,
+    port: fleet ? fleet.port : null,
+    sessions: fleet ? fleet.list() : []
+  }))
+)
+
+server.registerTool(
+  'screenshot',
+  {
+    title: 'Screenshot',
+    description:
+      'Capture a screenshot of a webContents via CDP (Page.captureScreenshot). Pass context (a wc:<id> from list_contexts). With outPath the PNG is written to disk and the path returned; otherwise base64 data is returned.',
+    inputSchema: {
+      ...targetShape,
+      context: z.string().describe('webContents context id (wc:<id>)'),
+      format: z.enum(['png', 'jpeg']).optional().describe('image format (default png)'),
+      fullPage: z.boolean().optional().describe('capture beyond the viewport'),
+      outPath: z.string().optional().describe('absolute path to write the image to')
+    }
+  },
+  tool(async ({ context, format, fullPage, outPath, ...target }) => {
+    const shot = await cdptools.screenshot(resolveTarget(target), { context, format, fullPage })
+    if (outPath) {
+      writeFileSync(outPath, Buffer.from(shot.dataBase64, 'base64'))
+      return { format: shot.format, bytes: shot.bytes, savedTo: outPath }
+    }
+    return shot
+  })
+)
+
+server.registerTool(
+  'capture_dom',
+  {
+    title: 'Capture DOM',
+    description:
+      "Capture a realm's serialized DOM (document HTML) via CDP. Pass context (a wc:<id>, including a webview). With outPath the HTML is written to disk and the path returned; otherwise the HTML is returned (truncated at maxBytes).",
+    inputSchema: {
+      ...targetShape,
+      context: z.string().describe('webContents context id (wc:<id>)'),
+      maxBytes: z.number().optional().describe('truncate past this many bytes (default 2000000)'),
+      outPath: z.string().optional().describe('absolute path to write the HTML to')
+    }
+  },
+  tool(async ({ context, maxBytes, outPath, ...target }) => {
+    const dom = await cdptools.captureDom(resolveTarget(target), { context, maxBytes })
+    if (outPath) {
+      writeFileSync(outPath, dom.html)
+      return { bytes: dom.bytes, truncated: dom.truncated, savedTo: outPath }
+    }
+    return dom
+  })
+)
+
+server.registerTool(
+  'intercept_once',
+  {
+    title: 'Intercept one response',
+    description:
+      'Arm CDP Fetch interception on a webContents, wait for the first request matching urlPattern, and fulfill it with a response you supply, then return the matched request. This is how you feed the app a mutated or hostile server response and observe its behavior. Call this, then trigger the request (e.g. run_code a fetch in the same context); it returns once the request is intercepted and fulfilled.',
+    inputSchema: {
+      ...targetShape,
+      context: z.string().describe('webContents context id (wc:<id>)'),
+      urlPattern: z.string().optional().describe('CDP url pattern to match (default *)'),
+      body: z.string().optional().describe('response body to return'),
+      responseCode: z.number().optional().describe('HTTP status to return (default 200)'),
+      responseHeaders: z
+        .array(z.object({ name: z.string(), value: z.string() }))
+        .optional()
+        .describe('response headers (default Content-Type: text/plain)'),
+      timeout: z.number().optional().describe('ms to wait for a matching request (default 15000)')
+    }
+  },
+  tool(async ({ context, urlPattern, body, responseCode, responseHeaders, timeout, ...target }) =>
+    cdptools.interceptOnce(resolveTarget(target), {
+      context,
+      urlPattern: urlPattern || '*',
+      fulfill: { body, responseCode, responseHeaders },
+      timeout: timeout || 15000
+    })
+  )
 )
 
 server.registerTool(
@@ -505,7 +916,11 @@ server.registerTool(
     description:
       'Inject the hook, launch the app, and wait for it to beacon in, in one step. Returns the uuid, control token, backup path and processId. The asar and its backup are remembered so deprovision can restore the archive. isolate runs with a throwaway --user-data-dir.',
     inputSchema: {
-      asarPath: z.string().describe('absolute path to the app .asar to inject into'),
+      asarPath: z
+        .string()
+        .describe(
+          'absolute path to the target: an .asar file, or an unpacked app directory / main script (ESM supported)'
+        ),
       command: z.string().describe('executable to launch (the app binary)'),
       args: z.array(z.string()).optional().describe('command arguments'),
       cwd: z.string().optional().describe('working directory'),
@@ -517,12 +932,30 @@ server.registerTool(
         .describe('archive-relative script to inject into, instead of auto-detecting'),
       isolate: z.boolean().optional().describe('run with a fresh throwaway --user-data-dir'),
       userDataDir: z.string().optional().describe('explicit --user-data-dir to pass and clean up'),
+      enableFleet: z
+        .boolean()
+        .optional()
+        .describe('inject a dial-out hook that registers with the fleet relay (default false)'),
+      inspectChildren: z
+        .boolean()
+        .optional()
+        .describe(
+          'open node inspectors on utilityProcess children (e.g. an extension host); default false'
+        ),
+      inspectBase: z
+        .number()
+        .optional()
+        .describe('base inspector port for node children (default 9500)'),
       timeout: z.number().optional().describe('ms to wait for the beacon (default 30000)')
     }
   },
   tool(async (args) => {
     requireAsar(args.asarPath)
-    return harness.provision(args)
+    return harness.provision({
+      ...args,
+      fleetHost: fleet ? fleetHost : undefined,
+      fleetPort: fleet ? fleetPort : undefined
+    })
   })
 )
 
@@ -612,6 +1045,14 @@ async function shutdown(code) {
   if (shuttingDown) return
   shuttingDown = true
   await launcher.stopAll().catch(() => {})
+  if (fleet) await fleet.stop().catch(() => {})
+  for (const c of rdpClients.values()) {
+    try {
+      c.close()
+    } catch {
+      // ignore
+    }
+  }
   process.exit(code)
 }
 process.on('SIGINT', () => shutdown(0))
@@ -624,6 +1065,14 @@ async function main() {
   } catch (error) {
     console.error(`[spektros-mcp] call-home failed to start: ${error.message}`)
     console.error('[spektros-mcp] continuing; live sessions will be unavailable')
+  }
+  if (fleet) {
+    try {
+      await fleet.start()
+      console.error(`[spektros-mcp] fleet relay on ${config.callHomeHost}:${fleet.port}`)
+    } catch (error) {
+      console.error(`[spektros-mcp] fleet relay failed to start: ${error.message}`)
+    }
   }
   const transport = new StdioServerTransport()
   await server.connect(transport)
