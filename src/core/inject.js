@@ -265,6 +265,9 @@ export function createInjector({ payloadsPath, backupsPath }) {
       callHomeInterval = 60000,
       jobTimeout = 10000,
       enableCallHome = true,
+      enableFleet = false,
+      fleetHost = callHomeHost,
+      fleetPort = callHomePort,
       customTarget = null
     } = config
 
@@ -281,7 +284,10 @@ export function createInjector({ payloadsPath, backupsPath }) {
       CALL_HOME_PORT: callHomePort,
       CALL_HOME_INTERVAL: callHomeInterval,
       JOB_TIMEOUT: jobTimeout,
-      ENABLE_CALL_HOME: enableCallHome ? 'true' : 'false'
+      ENABLE_CALL_HOME: enableCallHome ? 'true' : 'false',
+      ENABLE_FLEET: enableFleet ? 'true' : 'false',
+      FLEET_HOST: fleetHost,
+      FLEET_PORT: fleetPort
     }
 
     const code = templatePayload(hook.code, templateVars)

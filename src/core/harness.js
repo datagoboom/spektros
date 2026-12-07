@@ -120,6 +120,9 @@ export function createHarness({ config, injector, launcher, control, callHome, s
     userDataDir = null,
     timeout = 30000,
     enableCallHome = true,
+    enableFleet = false,
+    fleetHost,
+    fleetPort,
     debugHost,
     debugPort
   }) {
@@ -136,7 +139,10 @@ export function createHarness({ config, injector, launcher, control, callHome, s
       callHomePort: config.callHomePort,
       callHomeInterval: config.callHomeInterval,
       jobTimeout: config.jobTimeout,
-      enableCallHome
+      enableCallHome,
+      enableFleet,
+      fleetHost: fleetHost || config.callHomeHost,
+      fleetPort: fleetPort || config.callHomePort
     })
 
     const launched = await launch({

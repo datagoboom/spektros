@@ -4,6 +4,7 @@
 export { createConfig } from './config'
 export * as asar from './asar'
 export { CallHomeServer } from './callhome'
+export { FleetServer } from './fleet'
 export { createControlClient } from './control'
 export { createCdpTools } from './cdptools'
 export { createInjector, templatePayload, generateToken } from './inject'

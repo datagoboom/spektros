@@ -16,6 +16,7 @@ import {
   createConfig,
   asar,
   CallHomeServer,
+  FleetServer,
   createControlClient,
   createInjector,
   createLauncher,
@@ -49,6 +50,21 @@ callHome.on('beacon', (appInfo) => store.upsertBeacon(appInfo))
 const harness = createHarness({ config, injector, launcher, control, callHome, store })
 const probes = createProbeRegistry()
 const cdptools = createCdpTools(control)
+
+// Optional fleet dial-out relay: when SPEKTROS_FLEET_PORT is set, dial-out
+// hooks register here and are driven over the outbound channel.
+let fleet = null
+if (process.env.SPEKTROS_FLEET_PORT) {
+  fleet = new FleetServer({
+    host: config.callHomeHost,
+    port: Number(process.env.SPEKTROS_FLEET_PORT)
+  })
+  fleet.on('register', ({ uuid, token }) => {
+    if (token) store.recordInjection(uuid, token)
+  })
+}
+const fleetHost = config.callHomeHost
+const fleetPort = fleet ? fleet.port : null
 
 // Result helpers. Everything is returned as pretty JSON text, which is the
 // most legible form for an agent reading tool output.
@@ -87,6 +103,11 @@ async function withExtract(asarPath, fn) {
 // Resolve a control target from either a known session uuid or explicit
 // coordinates. Explicit fields override the session's when both are present.
 function resolveTarget({ uuid, ip, port, token }) {
+  // Prefer the fleet dial-out transport when the uuid is registered there and
+  // no explicit direct coordinates were given.
+  if (uuid && !ip && !port && !token && fleet && fleet.isConnected(uuid)) {
+    return fleet.target(uuid)
+  }
   if (uuid) {
     const s = store.get(uuid)
     if (!s) {
@@ -287,7 +308,13 @@ server.registerTool(
       debugPort: z.number().optional().describe('control-server port (default 10100)'),
       callHomeHost: z.string().optional().describe('call-home host (defaults to this server)'),
       callHomePort: z.number().optional().describe('call-home port (defaults to this server)'),
-      enableCallHome: z.boolean().optional().describe('emit call-home beacons (default true)')
+      enableCallHome: z.boolean().optional().describe('emit call-home beacons (default true)'),
+      enableFleet: z
+        .boolean()
+        .optional()
+        .describe('dial out to the fleet relay for NAT-friendly control (default false)'),
+      fleetHost: z.string().optional().describe('fleet relay host (defaults to this server)'),
+      fleetPort: z.number().optional().describe('fleet relay port (defaults to this server)')
     }
   },
   tool(
@@ -299,7 +326,10 @@ server.registerTool(
       debugPort,
       callHomeHost,
       callHomePort,
-      enableCallHome
+      enableCallHome,
+      enableFleet,
+      fleetHost: fleetHostArg,
+      fleetPort: fleetPortArg
     }) => {
       requireAsar(asarPath)
       const id = uuid || uuidv4()
@@ -313,7 +343,10 @@ server.registerTool(
         callHomePort: callHomePort || config.callHomePort,
         callHomeInterval: config.callHomeInterval,
         jobTimeout: config.jobTimeout,
-        enableCallHome: enableCallHome ?? true
+        enableCallHome: enableCallHome ?? true,
+        enableFleet: enableFleet ?? false,
+        fleetHost: fleetHostArg || fleetHost,
+        fleetPort: fleetPortArg || fleetPort || config.callHomePort
       })
       store.recordInjection(result.uuid, result.token)
       return {
@@ -551,6 +584,21 @@ server.registerTool(
 )
 
 server.registerTool(
+  'fleet_sessions',
+  {
+    title: 'Fleet sessions',
+    description:
+      'List hooks connected over the fleet dial-out relay (uuid, app, last seen, queue depth). Empty when the relay is not enabled (set SPEKTROS_FLEET_PORT). These are driven by uuid like any session; the control transport routes through the relay automatically.',
+    inputSchema: {}
+  },
+  tool(async () => ({
+    enabled: !!fleet,
+    port: fleet ? fleet.port : null,
+    sessions: fleet ? fleet.list() : []
+  }))
+)
+
+server.registerTool(
   'screenshot',
   {
     title: 'Screenshot',
@@ -727,12 +775,20 @@ server.registerTool(
         .describe('archive-relative script to inject into, instead of auto-detecting'),
       isolate: z.boolean().optional().describe('run with a fresh throwaway --user-data-dir'),
       userDataDir: z.string().optional().describe('explicit --user-data-dir to pass and clean up'),
+      enableFleet: z
+        .boolean()
+        .optional()
+        .describe('inject a dial-out hook that registers with the fleet relay (default false)'),
       timeout: z.number().optional().describe('ms to wait for the beacon (default 30000)')
     }
   },
   tool(async (args) => {
     requireAsar(args.asarPath)
-    return harness.provision(args)
+    return harness.provision({
+      ...args,
+      fleetHost: fleet ? fleetHost : undefined,
+      fleetPort: fleet ? fleetPort : undefined
+    })
   })
 )
 
@@ -822,6 +878,7 @@ async function shutdown(code) {
   if (shuttingDown) return
   shuttingDown = true
   await launcher.stopAll().catch(() => {})
+  if (fleet) await fleet.stop().catch(() => {})
   process.exit(code)
 }
 process.on('SIGINT', () => shutdown(0))
@@ -834,6 +891,14 @@ async function main() {
   } catch (error) {
     console.error(`[spektros-mcp] call-home failed to start: ${error.message}`)
     console.error('[spektros-mcp] continuing; live sessions will be unavailable')
+  }
+  if (fleet) {
+    try {
+      await fleet.start()
+      console.error(`[spektros-mcp] fleet relay on ${config.callHomeHost}:${fleet.port}`)
+    } catch (error) {
+      console.error(`[spektros-mcp] fleet relay failed to start: ${error.message}`)
+    }
   }
   const transport = new StdioServerTransport()
   await server.connect(transport)

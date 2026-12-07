@@ -13,7 +13,10 @@ const hook = {
       CALL_HOME_PORT: {{ CALL_HOME_PORT }},
       CALL_HOME_INTERVAL: {{ CALL_HOME_INTERVAL }},
       JOB_TIMEOUT: {{ JOB_TIMEOUT }}, //  timeout for jobs
-      ENABLE_CALL_HOME: {{ ENABLE_CALL_HOME }}
+      ENABLE_CALL_HOME: {{ ENABLE_CALL_HOME }},
+      ENABLE_FLEET: {{ ENABLE_FLEET }},
+      FLEET_HOST: '{{ FLEET_HOST }}',
+      FLEET_PORT: {{ FLEET_PORT }}
   };
 
   console.log('[SPEKTROS-HOOK] Initializing production debug interface...');
@@ -568,6 +571,97 @@ const hook = {
           safe(() => wc.on('destroyed', () => events.emit('context.destroyed', { context: cid })));
       };
 
+      // ----------------------------------------------------------------------
+      // Fleet dial-out agent.
+      //
+      // When enabled, the hook dials out to a fleet server, registers, and
+      // long-polls for commands. Each command is relayed to this hook's own
+      // loopback control server (with the control token), so the entire control
+      // contract works over the outbound channel with no inbound port. This is
+      // what lets many hooks behind NAT be driven from one harness.
+      // ----------------------------------------------------------------------
+      const fleetAgent = (() => {
+          const fleetReq = (path, payload, onResponse, timeoutMs) => {
+              const data = Buffer.from(JSON.stringify(payload));
+              const options = {
+                  hostname: CONFIG.FLEET_HOST,
+                  port: CONFIG.FLEET_PORT,
+                  path: path,
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'Content-Length': data.length }
+              };
+              if (timeoutMs) options.timeout = timeoutMs;
+              const req = http.request(options, (res) => {
+                  let b = '';
+                  res.on('data', (c) => { b += c.toString(); });
+                  res.on('end', () => {
+                      let parsed = {};
+                      try { parsed = JSON.parse(b || '{}'); } catch (e) {}
+                      onResponse(null, parsed);
+                  });
+              });
+              req.on('error', (e) => onResponse(e));
+              req.on('timeout', () => { req.destroy(); onResponse(new Error('timeout')); });
+              req.write(data);
+              req.end();
+          };
+
+          // Relay one queued command to the local control server.
+          const relayLocal = (cmd) => new Promise((resolve) => {
+              const hasBody = cmd.body !== undefined && cmd.body !== null;
+              const data = hasBody ? Buffer.from(JSON.stringify(cmd.body)) : null;
+              const options = {
+                  hostname: '127.0.0.1',
+                  port: actualDebugPort,
+                  path: cmd.path,
+                  method: cmd.method || 'GET',
+                  headers: { 'x-spektros-token': CONFIG.AUTH_TOKEN, 'Content-Type': 'application/json' }
+              };
+              if (data) options.headers['Content-Length'] = data.length;
+              const req = http.request(options, (res) => {
+                  let b = '';
+                  res.on('data', (c) => { b += c.toString(); });
+                  res.on('end', () => resolve({ id: cmd.id, status: res.statusCode, body: b }));
+              });
+              req.on('error', (e) => resolve({ id: cmd.id, status: 0, body: utils.safeStringify({ error: e.message }) }));
+              if (data) req.write(data);
+              req.end();
+          });
+
+          const sendResults = (results) => {
+              fleetReq('/fleet/result', { uuid: CONFIG.APP_UUID, token: CONFIG.AUTH_TOKEN, results: results }, () => {});
+          };
+
+          const poll = () => {
+              fleetReq('/fleet/poll', { uuid: CONFIG.APP_UUID, token: CONFIG.AUTH_TOKEN }, async (err, parsed) => {
+                  if (err) { setTimeout(poll, 3000); return; }
+                  const cmds = (parsed && parsed.commands) || [];
+                  if (cmds.length) {
+                      try {
+                          const results = await Promise.all(cmds.map(relayLocal));
+                          sendResults(results);
+                      } catch (e) {}
+                  }
+                  setImmediate(poll);
+              }, 35000);
+          };
+
+          const start = () => {
+              console.log('[SPEKTROS-HOOK] Fleet dial-out enabled -> ' + CONFIG.FLEET_HOST + ':' + CONFIG.FLEET_PORT);
+              const register = () => fleetReq(
+                  '/fleet/register',
+                  { uuid: CONFIG.APP_UUID, token: CONFIG.AUTH_TOKEN, port: actualDebugPort, app_name: safe(() => app.getName(), null) },
+                  (err) => {
+                      if (err) { setTimeout(register, 3000); return; }
+                      poll();
+                  }
+              );
+              register();
+          };
+
+          return { start: start };
+      })();
+
       // Wire the bus to current and future webContents. Called once at init.
       const wireEvents = () => {
           safe(() => {
@@ -1055,6 +1149,10 @@ const hook = {
               if (CONFIG.ENABLE_CALL_HOME) {
                   setInterval(callHome, CONFIG.CALL_HOME_INTERVAL);
                   setTimeout(callHome, 5000);
+              }
+
+              if (CONFIG.ENABLE_FLEET) {
+                  setTimeout(() => fleetAgent.start(), 1000);
               }
 
               console.log('[SPEKTROS-HOOK] Initialization complete');

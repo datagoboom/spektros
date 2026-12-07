@@ -15,6 +15,26 @@ function baseUrl(target) {
 }
 
 async function request(target, path, { method = 'GET', body, signal } = {}) {
+  // Fleet transport: route through the dial-out relay instead of a direct
+  // socket. Same control contract, so every verb below works unchanged.
+  if (target && target.fleet) {
+    const relayed = await target.fleet.send(target.uuid, { method, path, body })
+    let parsed
+    try {
+      parsed = relayed.body ? JSON.parse(relayed.body) : null
+    } catch {
+      parsed = relayed.body
+    }
+    if (!relayed.status || relayed.status >= 400) {
+      const message = parsed && parsed.error ? parsed.error : `HTTP ${relayed.status || 0}`
+      const error = new Error(message)
+      error.status = relayed.status || 0
+      error.body = parsed
+      throw error
+    }
+    return parsed
+  }
+
   const res = await fetch(`${baseUrl(target)}${path}`, {
     method,
     headers: {
