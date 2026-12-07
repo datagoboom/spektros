@@ -296,7 +296,11 @@ server.registerTool(
     description:
       'Inject the Spektros control hook into an ASAR. Returns the session uuid and control token. A backup of the original ASAR is made automatically. The app must be launched manually; it will call home to this server.',
     inputSchema: {
-      asarPath: z.string().describe('absolute path to the .asar file to inject into'),
+      asarPath: z
+        .string()
+        .describe(
+          'absolute path to the target: an .asar file, or an unpacked app directory / main script (ESM targets are supported via a require shim)'
+        ),
       uuid: z.string().optional().describe('session uuid to use (generated when omitted)'),
       customTarget: z
         .string()
@@ -763,7 +767,11 @@ server.registerTool(
     description:
       'Inject the hook, launch the app, and wait for it to beacon in, in one step. Returns the uuid, control token, backup path and processId. The asar and its backup are remembered so deprovision can restore the archive. isolate runs with a throwaway --user-data-dir.',
     inputSchema: {
-      asarPath: z.string().describe('absolute path to the app .asar to inject into'),
+      asarPath: z
+        .string()
+        .describe(
+          'absolute path to the target: an .asar file, or an unpacked app directory / main script (ESM supported)'
+        ),
       command: z.string().describe('executable to launch (the app binary)'),
       args: z.array(z.string()).optional().describe('command arguments'),
       cwd: z.string().optional().describe('working directory'),
