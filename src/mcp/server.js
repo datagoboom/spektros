@@ -438,6 +438,28 @@ server.registerTool(
 )
 
 server.registerTool(
+  'get_events',
+  {
+    title: 'Get events',
+    description:
+      'Poll the target\'s event bus by cursor. Streams context lifecycle (context.created, context.navigated, context.destroyed, context.gone) and console output from every webContents, so you see new webviews, navigations, crashes and page logs without attaching CDP or polling each realm. Returns events with seq > since and a new cursor; pass channels to filter (e.g. ["console"]).',
+    inputSchema: {
+      ...targetShape,
+      since: z.number().optional().describe('return events with seq greater than this (default 0)'),
+      channels: z
+        .array(z.string())
+        .optional()
+        .describe(
+          'filter to these channels (console, context.created, context.navigated, context.destroyed, context.gone)'
+        )
+    }
+  },
+  tool(async ({ since, channels, ...target }) =>
+    control.events(resolveTarget(target), { since: since || 0, channels })
+  )
+)
+
+server.registerTool(
   'cdp_attach',
   {
     title: 'CDP attach',

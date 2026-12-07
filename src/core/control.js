@@ -103,6 +103,17 @@ export function createControlClient() {
     throw new Error(`Timed out waiting for job ${jobId}`)
   }
 
+  // Poll the hook's event bus by cursor: context lifecycle and console output
+  // across every realm. channels optionally filters (e.g. ['console']). Hold
+  // GET /events/stream directly for SSE push (used by the GUI); over MCP this
+  // poll is the right fit.
+  async function events(target, { since = 0, channels } = {}) {
+    const q = new URLSearchParams()
+    q.set('since', String(Number(since) || 0))
+    if (channels) q.set('channels', Array.isArray(channels) ? channels.join(',') : String(channels))
+    return request(target, `/events?${q.toString()}`)
+  }
+
   // DevTools Protocol passthrough. attach a CDP session to a context (a
   // webContents via its debugger, or main via node inspector), send raw CDP
   // commands, poll buffered CDP events by cursor, and detach. This is the
@@ -126,5 +137,5 @@ export function createControlClient() {
     }
   }
 
-  return { info, contexts, exec, result, run, cdp }
+  return { info, contexts, exec, result, run, events, cdp }
 }

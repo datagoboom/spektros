@@ -485,6 +485,82 @@ const hook = {
           };
       })();
 
+      // ----------------------------------------------------------------------
+      // Event bus.
+      //
+      // One stream for everything the agent wants to watch without polling each
+      // realm: context lifecycle (webContents created, navigated, destroyed,
+      // crashed) and console output from every webContents. Consumers either
+      // poll GET /events?since=<cursor> or hold GET /events/stream (SSE). Events
+      // carry a monotonic seq so a poller never misses or double-counts.
+      // ----------------------------------------------------------------------
+      const events = (() => {
+          const buf = [];
+          let seq = 0;
+          const MAX = 5000;
+          const subs = new Set();
+
+          const frame = (ev) => 'id: ' + ev.seq + '\\n' + 'data: ' + JSON.stringify(ev) + '\\n\\n';
+
+          const emit = (channel, data) => {
+              seq += 1;
+              const ev = { seq: seq, channel: channel, data: data, ts: Date.now() };
+              buf.push(ev);
+              if (buf.length > MAX) buf.shift();
+              for (const sub of subs) {
+                  if (!sub.channels || sub.channels.has(channel)) {
+                      try { sub.res.write(frame(ev)); } catch (e) {}
+                  }
+              }
+          };
+
+          const since = (from, channels) => {
+              const f = Number(from) || 0;
+              return buf.filter((e) => e.seq > f && (!channels || channels.has(e.channel)));
+          };
+
+          return {
+              emit: emit,
+              frame: frame,
+              since: since,
+              cursor: () => seq,
+              subscribe: (res, channels) => {
+                  const sub = { res: res, channels: channels };
+                  subs.add(sub);
+                  return () => subs.delete(sub);
+              }
+          };
+      })();
+
+      // Attach lifecycle and console listeners to one webContents.
+      const watchWebContents = (wc) => {
+          const cid = 'wc:' + wc.id;
+          events.emit('context.created', safe(() => realms.describeWebContents(wc), { id: cid }));
+          const onConsole = (...args) => {
+              let level, message, line, source;
+              const a0 = args[0];
+              if (a0 && typeof a0 === 'object' && ('message' in a0 || 'level' in a0)) {
+                  level = a0.level; message = a0.message; line = a0.lineNumber; source = a0.sourceId;
+              } else {
+                  level = args[1]; message = args[2]; line = args[3]; source = args[4];
+              }
+              events.emit('console', { context: cid, level: level, message: message, line: line, source: source });
+          };
+          safe(() => wc.on('console-message', onConsole));
+          safe(() => wc.on('did-navigate', (e, u) => events.emit('context.navigated', { context: cid, url: u })));
+          safe(() => wc.on('did-navigate-in-page', (e, u) => events.emit('context.navigated', { context: cid, url: u, inPage: true })));
+          safe(() => wc.on('render-process-gone', (e, details) => events.emit('context.gone', { context: cid, details: details })));
+          safe(() => wc.on('destroyed', () => events.emit('context.destroyed', { context: cid })));
+      };
+
+      // Wire the bus to current and future webContents. Called once at init.
+      const wireEvents = () => {
+          safe(() => {
+              for (const wc of electron.webContents.getAllWebContents()) watchWebContents(wc);
+          });
+          safe(() => app.on('web-contents-created', (e, wc) => watchWebContents(wc)));
+      };
+
       // App info collector
       const getAppInfo = () => {
           try {
@@ -778,6 +854,35 @@ const hook = {
                   }
 
 
+                  else if (req.method === 'GET' && path === '/events') {
+                      const chParam = url.searchParams.get('channels');
+                      const channels = chParam ? new Set(chParam.split(',')) : null;
+                      const evs = events.since(url.searchParams.get('since'), channels);
+                      res.writeHead(200);
+                      res.end(utils.safeStringify({ cursor: events.cursor(), events: evs }));
+                  }
+
+
+                  else if (req.method === 'GET' && path === '/events/stream') {
+                      const chParam = url.searchParams.get('channels');
+                      const channels = chParam ? new Set(chParam.split(',')) : null;
+                      res.writeHead(200, {
+                          'Content-Type': 'text/event-stream',
+                          'Cache-Control': 'no-cache',
+                          'Connection': 'keep-alive'
+                      });
+                      const sinceParam = url.searchParams.get('since') || req.headers['last-event-id'];
+                      if (sinceParam) {
+                          for (const ev of events.since(sinceParam, channels)) res.write(events.frame(ev));
+                      }
+                      res.write(': connected\\n\\n');
+                      const unsub = events.subscribe(res, channels);
+                      const hb = setInterval(() => { try { res.write(': hb\\n\\n'); } catch (e) {} }, 15000);
+                      req.on('close', () => { clearInterval(hb); unsub(); });
+                      return;
+                  }
+
+
                   else if (req.method === 'POST' && path === '/cdp/attach') {
                       let payload;
                       try { payload = await readJsonBody(req); }
@@ -843,6 +948,8 @@ const hook = {
                               'GET /contexts',
                               'POST /console',
                               'GET /result/:jobId',
+                              'GET /events',
+                              'GET /events/stream',
                               'POST /cdp/attach',
                               'POST /cdp/send',
                               'GET /cdp/events',
@@ -877,6 +984,7 @@ const hook = {
                   console.log(\`[SPEKTROS-HOOK]   GET  /contexts - Enumerate execution contexts\`);
                   console.log(\`[SPEKTROS-HOOK]   POST /console - Execute code (data: base64, process|context, world)\`);
                   console.log(\`[SPEKTROS-HOOK]   GET  /result/:jobId - Retrieve execution results\`);
+                  console.log(\`[SPEKTROS-HOOK]   GET  /events, /events/stream - Event bus (poll or SSE)\`);
                   console.log(\`[SPEKTROS-HOOK]   POST /cdp/attach|send|detach, GET /cdp/events|sessions - DevTools Protocol\`);
               });
 
@@ -884,6 +992,7 @@ const hook = {
                   console.error('[SPEKTROS-HOOK] Server error:', error);
               });
 
+              wireEvents();
 
               setInterval(jobManager.cleanup, 60000);
 
