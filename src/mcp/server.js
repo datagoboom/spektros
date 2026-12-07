@@ -5,7 +5,7 @@
 console.log = (...args) => console.error(...args)
 console.warn = (...args) => console.error(...args)
 
-import { existsSync } from 'fs'
+import { existsSync, writeFileSync } from 'fs'
 import { resolve, sep } from 'path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
@@ -22,6 +22,7 @@ import {
   createHarness,
   createSessionStore,
   createProbeRegistry,
+  createCdpTools,
   runProbe,
   runSuite
 } from '../core/index.js'
@@ -47,6 +48,7 @@ callHome.on('beacon', (appInfo) => store.upsertBeacon(appInfo))
 
 const harness = createHarness({ config, injector, launcher, control, callHome, store })
 const probes = createProbeRegistry()
+const cdptools = createCdpTools(control)
 
 // Result helpers. Everything is returned as pretty JSON text, which is the
 // most legible form for an agent reading tool output.
@@ -535,6 +537,59 @@ server.registerTool(
     inputSchema: { ...targetShape }
   },
   tool(async (args) => control.cdp.sessions(resolveTarget(args)))
+)
+
+server.registerTool(
+  'screenshot',
+  {
+    title: 'Screenshot',
+    description:
+      'Capture a screenshot of a webContents via CDP (Page.captureScreenshot). Pass context (a wc:<id> from list_contexts). With outPath the PNG is written to disk and the path returned; otherwise base64 data is returned.',
+    inputSchema: {
+      ...targetShape,
+      context: z.string().describe('webContents context id (wc:<id>)'),
+      format: z.enum(['png', 'jpeg']).optional().describe('image format (default png)'),
+      fullPage: z.boolean().optional().describe('capture beyond the viewport'),
+      outPath: z.string().optional().describe('absolute path to write the image to')
+    }
+  },
+  tool(async ({ context, format, fullPage, outPath, ...target }) => {
+    const shot = await cdptools.screenshot(resolveTarget(target), { context, format, fullPage })
+    if (outPath) {
+      writeFileSync(outPath, Buffer.from(shot.dataBase64, 'base64'))
+      return { format: shot.format, bytes: shot.bytes, savedTo: outPath }
+    }
+    return shot
+  })
+)
+
+server.registerTool(
+  'intercept_once',
+  {
+    title: 'Intercept one response',
+    description:
+      'Arm CDP Fetch interception on a webContents, wait for the first request matching urlPattern, and fulfill it with a response you supply, then return the matched request. This is how you feed the app a mutated or hostile server response and observe its behavior. Call this, then trigger the request (e.g. run_code a fetch in the same context); it returns once the request is intercepted and fulfilled.',
+    inputSchema: {
+      ...targetShape,
+      context: z.string().describe('webContents context id (wc:<id>)'),
+      urlPattern: z.string().optional().describe('CDP url pattern to match (default *)'),
+      body: z.string().optional().describe('response body to return'),
+      responseCode: z.number().optional().describe('HTTP status to return (default 200)'),
+      responseHeaders: z
+        .array(z.object({ name: z.string(), value: z.string() }))
+        .optional()
+        .describe('response headers (default Content-Type: text/plain)'),
+      timeout: z.number().optional().describe('ms to wait for a matching request (default 15000)')
+    }
+  },
+  tool(async ({ context, urlPattern, body, responseCode, responseHeaders, timeout, ...target }) =>
+    cdptools.interceptOnce(resolveTarget(target), {
+      context,
+      urlPattern: urlPattern || '*',
+      fulfill: { body, responseCode, responseHeaders },
+      timeout: timeout || 15000
+    })
+  )
 )
 
 server.registerTool(
