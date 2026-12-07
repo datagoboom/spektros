@@ -25,6 +25,7 @@ import {
   createProbeRegistry,
   createCdpTools,
   createCdpClient,
+  createScanner,
   runProbe,
   runSuite
 } from '../core/index.js'
@@ -1035,6 +1036,63 @@ server.registerTool(
       return p
     })
     return runSuite(control, resolveTarget(target), selected, { timeout: config.jobTimeout })
+  })
+)
+
+const scanner = createScanner({ control, createCdpClient })
+
+server.registerTool(
+  'run_realm_suite',
+  {
+    title: 'Run realm suite',
+    description:
+      'Run the probe suite across every execution realm of a target: the node main process, each window renderer, each web worker, and each node utilityProcess child. main and renderer run over the hook; worker realms require the app launched with --remote-debugging-port (pass rdpPort); node-child realms require injecting with inspectChildren (discovered from GET /children). Each probe runs in its declared realm against every matching instance. Returns per-realm verdicts; info-severity probes do not gate summary.ok.',
+    inputSchema: {
+      ...targetShape,
+      probeIds: z.array(z.string()).optional().describe('probe ids to run; omit for all probes'),
+      rdpPort: z
+        .number()
+        .optional()
+        .describe('browser --remote-debugging-port, enables worker realms'),
+      rdpHost: z.string().optional().describe('host for the remote transports (default 127.0.0.1)')
+    }
+  },
+  tool(async ({ probeIds, rdpPort, rdpHost, ...target }) => {
+    const resolved = resolveTarget(target)
+    const ids = probeIds && probeIds.length ? probeIds : probes.ids()
+    const selected = ids.map((id) => {
+      const p = probes.get(id)
+      if (!p) throw new Error(`Unknown probe: ${id}`)
+      return p
+    })
+    let nodeChildren = []
+    try {
+      const ch = await control.children(resolved)
+      nodeChildren = (ch && ch.children) || []
+    } catch {
+      nodeChildren = []
+    }
+    let rdp = null
+    try {
+      if (rdpPort) {
+        rdp = createCdpClient()
+        await rdp.connect({ host: rdpHost || '127.0.0.1', port: rdpPort })
+      }
+      return await scanner.runRealmSuite(resolved, selected, {
+        rdp,
+        nodeChildren,
+        rdpHost: rdpHost || '127.0.0.1',
+        timeout: config.jobTimeout
+      })
+    } finally {
+      if (rdp) {
+        try {
+          rdp.close()
+        } catch {
+          // ignore
+        }
+      }
+    }
   })
 )
 

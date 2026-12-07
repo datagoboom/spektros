@@ -172,6 +172,57 @@ export const builtinProbes = [
             : `Node reachable from page: ${reachable.join(', ')}`
       }
     }
+  },
+  {
+    id: 'worker-no-node',
+    title: 'Node unreachable from web workers',
+    description:
+      'Runs in each web worker and fails if Node is reachable, which indicates nodeIntegrationInWorker is enabled.',
+    severity: 'high',
+    realm: 'worker',
+    code: `
+      const out = { require: typeof require, importScripts: typeof importScripts, isWindow: typeof window };
+      try { out.processBinding = (typeof process !== 'undefined' && process && typeof process.binding); } catch (e) { out.processBinding = 'err'; }
+      return out;
+    `,
+    evaluate(data) {
+      const d = data || {}
+      const nodeReachable =
+        (d.require && d.require !== 'undefined') || d.processBinding === 'function'
+      return {
+        pass: !nodeReachable,
+        detail: nodeReachable
+          ? 'Node reachable in worker (require or process.binding present)'
+          : `worker has no Node (importScripts=${d.importScripts})`
+      }
+    }
+  },
+  {
+    id: 'node-child-capabilities',
+    title: 'Node child capabilities',
+    description:
+      'Runs in each node utilityProcess child reached over its inspector and reports its runtime and reachable built-in modules. Informational.',
+    severity: 'info',
+    realm: 'node-child',
+    code: `
+      const gbm = (typeof process !== 'undefined' && typeof process.getBuiltinModule === 'function') ? process.getBuiltinModule : null;
+      let fs = 'n/a', cp = 'n/a';
+      try { fs = gbm ? typeof gbm('fs').readFileSync : 'no-getBuiltinModule'; } catch (e) { fs = 'err'; }
+      try { cp = gbm ? typeof gbm('child_process').spawn : 'no-getBuiltinModule'; } catch (e) { cp = 'err'; }
+      return {
+        pid: (typeof process !== 'undefined') ? process.pid : null,
+        node: (typeof process !== 'undefined' && process.versions) ? process.versions.node : null,
+        fsReadFile: fs,
+        spawn: cp
+      };
+    `,
+    evaluate(data) {
+      const d = data || {}
+      return {
+        pass: true,
+        detail: `pid ${d.pid}, node ${d.node}, fs.readFileSync=${d.fsReadFile}, child_process.spawn=${d.spawn}`
+      }
+    }
   }
 ]
 
@@ -199,7 +250,8 @@ export function createProbeRegistry(extra = []) {
         title: p.title,
         description: p.description,
         severity: p.severity,
-        process: p.process
+        process: p.process,
+        realm: p.realm || (p.process === 'main' ? 'main' : 'renderer')
       }))
     }
   }
@@ -218,8 +270,19 @@ function resultShell(probe, outcome) {
 // Run one probe against a target. status is pass, fail, error or timeout.
 export async function runProbe(control, target, probe, options = {}) {
   const started = Date.now()
+  // The legacy runner only drives main and renderer over the hook. Probes that
+  // target other realms (worker, node-child) are skipped here; use the
+  // realm-aware scanner (createScanner) to exercise them.
+  const realm = probe.realm || (probe.process === 'main' ? 'main' : 'renderer')
+  if (realm !== 'main' && realm !== 'renderer') {
+    return resultShell(probe, {
+      status: 'skipped',
+      detail: `realm ${realm} requires the realm-aware scanner`
+    })
+  }
+  const process = probe.process || realm
   try {
-    const job = await control.run(target, probe.code, probe.process, options)
+    const job = await control.run(target, probe.code, process, options)
     const durationMs = Date.now() - started
     if (job.status !== 'completed') {
       return resultShell(probe, {
