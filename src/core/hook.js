@@ -299,19 +299,87 @@ const hook = {
           throw tagged('unrecognized context id: ' + id + ' (use main, wc:<id> or wc:<id>/frame:<fid>)', 'bad_context_id', 'use an id returned by /contexts');
       };
 
-      // Wrap renderer-side code so a thrown error returns as structured data
-      // rather than a lossy executeJavaScript rejection.
-      const wrapRenderer = (code) => \`
-          (async function() {
+      // Make any value safe to carry across the executeJavaScript boundary and
+      // through JSON. Plain data passes through unchanged; functions, DOM nodes,
+      // errors, maps/sets, class instances, cycles and oversized values are
+      // projected to a legible JSON-safe shape instead of throwing
+      // "An object could not be cloned" (which used to lose the whole result).
+      // Written with no template literals so it embeds cleanly in the hook and
+      // its source can be reused verbatim in the renderer via toString().
+      function spektrosSerialize(value) {
+          var MAX_DEPTH = 6, MAX_ARRAY = 1000, MAX_STRING = 20000, MAX_KEYS = 200;
+          function ser(v, depth, path) {
+              if (v === null) return null;
+              var t = typeof v;
+              if (t === 'string') return v.length > MAX_STRING ? v.slice(0, MAX_STRING) + '...[' + v.length + ' chars]' : v;
+              if (t === 'number' || t === 'boolean' || t === 'undefined') return v;
+              if (t === 'bigint') return 'BigInt(' + v.toString() + ')';
+              if (t === 'symbol') return v.toString();
+              if (t === 'function') return '[Function ' + (v.name || 'anonymous') + ']';
+              if (depth >= MAX_DEPTH) return '[depth limit]';
+              if (path.indexOf(v) !== -1) return '[Circular]';
+              path.push(v);
               try {
-                  return await (async function() { \${code} })();
-              } catch (error) {
-                  return { __spektrosError: true, message: error.message, stack: error.stack, name: error.name };
+                  if (typeof Error !== 'undefined' && v instanceof Error) {
+                      return { __type: 'Error', name: v.name, message: v.message, stack: typeof v.stack === 'string' ? v.stack.slice(0, 4000) : null };
+                  }
+                  if (typeof Node !== 'undefined' && v instanceof Node) {
+                      var d = { __type: 'Node', nodeName: v.nodeName };
+                      try { if (v.id) d.id = v.id; } catch (e) {}
+                      try { if (v.className) d.className = String(v.className).slice(0, 200); } catch (e) {}
+                      try { if (v.nodeType === 1 && v.outerHTML) d.outerHTML = String(v.outerHTML).slice(0, 500); } catch (e) {}
+                      return d;
+                  }
+                  if (Array.isArray(v)) {
+                      var arr = [], n = Math.min(v.length, MAX_ARRAY);
+                      for (var i = 0; i < n; i++) arr.push(ser(v[i], depth + 1, path));
+                      if (v.length > MAX_ARRAY) arr.push('...[' + (v.length - MAX_ARRAY) + ' more]');
+                      return arr;
+                  }
+                  if (typeof Map !== 'undefined' && v instanceof Map) {
+                      var mo = { __type: 'Map', size: v.size, entries: [] }, mi = 0;
+                      v.forEach(function (val, key) { if (mi < 100) { mo.entries.push([ser(key, depth + 1, path), ser(val, depth + 1, path)]); mi++; } });
+                      return mo;
+                  }
+                  if (typeof Set !== 'undefined' && v instanceof Set) {
+                      var so = { __type: 'Set', size: v.size, values: [] }, si = 0;
+                      v.forEach(function (val) { if (si < 100) { so.values.push(ser(val, depth + 1, path)); si++; } });
+                      return so;
+                  }
+                  var out = {}, keys;
+                  try { keys = Object.keys(v); } catch (e) { keys = []; }
+                  var cname = null;
+                  try { cname = v.constructor && v.constructor.name; } catch (e) {}
+                  if (cname && cname !== 'Object') out.__class = cname;
+                  var kn = Math.min(keys.length, MAX_KEYS);
+                  for (var j = 0; j < kn; j++) {
+                      var k = keys[j];
+                      try { out[k] = ser(v[k], depth + 1, path); } catch (e) { out[k] = '[unreadable: ' + (e && e.message) + ']'; }
+                  }
+                  if (keys.length > MAX_KEYS) out.__truncatedKeys = keys.length - MAX_KEYS;
+                  return out;
+              } finally {
+                  path.pop();
               }
-          })();
-      \`;
+          }
+          try { return ser(value, 0, []); } catch (e) { return { __spektrosSerializeError: e && e.message ? e.message : String(e) }; }
+      }
 
-      const runMain = (code) => {
+      // Wrap renderer-side code so a thrown error returns as structured data and
+      // the success value is projected to a cloneable shape by spektrosSerialize
+      // (its source is embedded so it runs in the page context).
+      const wrapRenderer = (code) =>
+          '(async function() {' +
+          '  var __ser = ' + spektrosSerialize.toString() + ';' +
+          '  try {' +
+          '    var __v = await (async function() { ' + code + ' })();' +
+          '    return __ser(__v);' +
+          '  } catch (error) {' +
+          '    return { __spektrosError: true, message: error && error.message, stack: error && error.stack, name: error && error.name };' +
+          '  }' +
+          '})();';
+
+      const runMain = async (code) => {
           const debugContext = {
               app,
               BrowserWindow,
@@ -321,10 +389,11 @@ const hook = {
               platform: process.platform,
               windows: BrowserWindow.getAllWindows()
           };
-          return eval(\`(async function() {
+          const raw = await eval(\`(async function() {
               const { app, BrowserWindow, webContents, contexts, versions, platform, windows } = arguments[0];
               \${code}
           })\`)(debugContext);
+          return spektrosSerialize(raw);
       };
 
       const runInRenderer = async (resolved, code, world) => {

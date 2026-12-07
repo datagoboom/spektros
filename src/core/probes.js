@@ -127,29 +127,49 @@ export const builtinProbes = [
   },
   {
     id: 'renderer-node-unreachable',
-    title: 'Node globals unreachable from the page',
+    title: 'Node unreachable from the page',
     description:
-      'Runs in the renderer and confirms require/process/module are not exposed to page scripts.',
+      'Runs in the renderer and confirms the page cannot reach Node. require/module must be absent; a bare process is only a finding when it exposes real Node capabilities (env, argv, binding, dlopen, exit, ...), not the benign sandbox shim ({versions, sandboxed}) Electron injects.',
     severity: 'high',
     process: 'renderer',
     code: `
-      return {
-        require: typeof require,
-        process: typeof process,
-        module: typeof module
-      };
+      var out = { require: typeof require, module: typeof module, process: 'undefined' };
+      if (typeof process !== 'undefined' && process) {
+        out.process = 'object';
+        var dangerous = ['binding','_linkedBinding','dlopen','mainModule','moduleLoadList','exit','abort','kill','chdir','setuid','cwd','reallyExit','openStdin'];
+        out.processDangerous = dangerous.filter(function (k) { try { return typeof process[k] !== 'undefined'; } catch (e) { return false; } });
+        try { out.processEnvKeys = process.env ? Object.keys(process.env).length : 0; } catch (e) { out.processEnvKeys = 0; }
+        try { out.processHasArgv = Array.isArray(process.argv) && process.argv.length > 0; } catch (e) { out.processHasArgv = false; }
+        try { out.processKeys = Object.getOwnPropertyNames(process).slice(0, 30); } catch (e) { out.processKeys = []; }
+      }
+      return out;
     `,
     evaluate(data) {
       const d = data || {}
-      const reachable = Object.entries(d)
-        .filter(([, v]) => v !== 'undefined')
-        .map(([k]) => k)
+      const reachable = []
+      if (d.require && d.require !== 'undefined') reachable.push('require')
+      if (d.module && d.module !== 'undefined') reachable.push('module')
+      const procDanger =
+        (d.processDangerous && d.processDangerous.length > 0) ||
+        d.processEnvKeys > 0 ||
+        d.processHasArgv === true
+      if (procDanger) {
+        const why = [
+          ...(d.processDangerous || []),
+          d.processEnvKeys > 0 ? `env:${d.processEnvKeys}` : null,
+          d.processHasArgv ? 'argv' : null
+        ].filter(Boolean)
+        reachable.push(`process(${why.join(',')})`)
+      }
+      const benignProcess = d.process === 'object' && !procDanger
       return {
         pass: reachable.length === 0,
         detail:
           reachable.length === 0
-            ? 'require/process/module all undefined in the page'
-            : `reachable from page: ${reachable.join(', ')}`
+            ? benignProcess
+              ? `page cannot reach Node (only a benign sandbox process shim is present: ${(d.processKeys || []).join('/') || 'minimal'})`
+              : 'page cannot reach Node (require/process/module absent)'
+            : `Node reachable from page: ${reachable.join(', ')}`
       }
     }
   }
