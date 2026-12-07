@@ -324,7 +324,7 @@ const hook = {
                           parentId: 'wc:' + wc.id,
                           targetId: ti.targetId,
                           canAttachDebugger: true,
-                          note: 'discover/attach via cdp_attach(wc) + Target.attachToTarget; NOTE Electron does not resolve flattened sub-session responses through sendCommand, so evaluating inside needs the legacy Target.sendMessageToTarget relay (not yet wired)'
+                          note: 'discoverable and attachable (Target.attachToTarget), but executing inside it does not round-trip via webContents.debugger in current Electron; drive it by launching with --remote-debugging-port and a direct CDP client'
                       });
                   }
               } catch (e) {
@@ -553,8 +553,13 @@ const hook = {
               };
               wc.debugger.on('message', onMessage);
               wc.debugger.on('detach', onDetach);
-              // cdpSession routes the command to a flattened sub-target (a
-              // worker / service worker / OOP iframe) attached under this wc.
+              // cdpSession routes a command to a flattened sub-target. NOTE: in
+              // current Electron/Chrome this does not round-trip a sub-session
+              // response (and the legacy Target.sendMessageToTarget relay is gone
+              // from Chrome), so sub-target execution needs the browser-endpoint
+              // transport (launch with --remote-debugging-port, connect a real
+              // CDP client). Discovery still works; this routing is kept for
+              // fire-and-forget and for Electron versions that do resolve it.
               s.send = (method, params, cdpSession) =>
                   wc.debugger.sendCommand(method, params || {}, cdpSession || undefined);
               s.detach = () => {
@@ -606,6 +611,7 @@ const hook = {
                   const s = sessions.get(sessionId);
                   if (!s) throw tagged('no such cdp session: ' + sessionId, 'no_session', 'attach first; sessions do not survive a hook restart');
                   if (!method) throw new Error('method is required (e.g. Runtime.evaluate)');
+                  if (cdpSession && s.kind !== 'wc') throw new Error('cdpSession is only valid on a webContents CDP session');
                   return withTimeout(Promise.resolve().then(() => s.send(method, params, cdpSession)), CONFIG.JOB_TIMEOUT, 'cdp ' + method);
               },
               events: (sessionId, since) => {

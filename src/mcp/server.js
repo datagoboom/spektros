@@ -551,7 +551,7 @@ server.registerTool(
         .string()
         .optional()
         .describe(
-          'CDP sessionId of a flattened sub-target (worker/OOP-iframe) to route the command to; get it from Target.attachToTarget with {flatten:true}'
+          'CDP sessionId of a sub-target (worker/OOP-iframe) to route this command into (from Target.attachToTarget). Only valid on a webContents session. NOTE: current Electron does not round-trip sub-session responses via webContents.debugger, so this is best-effort; reliable sub-target execution needs a --remote-debugging-port CDP transport.'
         )
     }
   },
