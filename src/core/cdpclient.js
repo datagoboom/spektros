@@ -110,9 +110,26 @@ export function createCdpClient() {
         `cannot reach the DevTools endpoint at ${host}:${port} (${e.message}). Launch with --remote-debugging-port=${port} --remote-allow-origins=*`
       )
     }
-    const wsUrl = info.webSocketDebuggerUrl
-    if (!wsUrl) throw new Error('no webSocketDebuggerUrl in /json/version')
-    browser = { product: info.Browser, protocol: info['Protocol-Version'], wsUrl }
+    // A browser endpoint advertises its websocket in /json/version. A node
+    // inspector endpoint does not; its target websocket is in /json/list.
+    let wsUrl = info.webSocketDebuggerUrl
+    let kind = 'browser'
+    if (!wsUrl) {
+      try {
+        const listRes = await fetch(`http://${host}:${port}/json/list`)
+        const list = listRes.ok ? await listRes.json() : []
+        const t = (Array.isArray(list) ? list : []).find((x) => x.webSocketDebuggerUrl)
+        if (t) {
+          wsUrl = t.webSocketDebuggerUrl
+          kind = 'node'
+        }
+      } catch {
+        // fall through
+      }
+    }
+    if (!wsUrl)
+      throw new Error('no webSocketDebuggerUrl at the endpoint (/json/version or /json/list)')
+    browser = { product: info.Browser, protocol: info['Protocol-Version'], wsUrl, kind }
 
     await new Promise((resolve, reject) => {
       const timer = setTimeout(
@@ -139,7 +156,9 @@ export function createCdpClient() {
       }
       ws.onmessage = (ev) => onMessage(ev.data)
     })
-    await cascadeAutoAttach(undefined) // browser session: auto-attach pages, then cascade
+    // Only a browser endpoint has child targets to auto-attach; a node
+    // inspector is a single target driven directly (no sessionId).
+    if (kind === 'browser') await cascadeAutoAttach(undefined)
     return browser
   }
 

@@ -338,6 +338,8 @@ export function createInjector({ payloadsPath, backupsPath }) {
       enableFleet = false,
       fleetHost = callHomeHost,
       fleetPort = callHomePort,
+      inspectChildren = false,
+      inspectBase = 9500,
       customTarget = null
     } = config
 
@@ -357,7 +359,9 @@ export function createInjector({ payloadsPath, backupsPath }) {
       ENABLE_CALL_HOME: enableCallHome ? 'true' : 'false',
       ENABLE_FLEET: enableFleet ? 'true' : 'false',
       FLEET_HOST: fleetHost,
-      FLEET_PORT: fleetPort
+      FLEET_PORT: fleetPort,
+      INSPECT_CHILDREN: inspectChildren ? 'true' : 'false',
+      INSPECT_BASE: inspectBase
     }
 
     const code = templatePayload(hook.code, templateVars)

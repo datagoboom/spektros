@@ -123,6 +123,8 @@ export function createHarness({ config, injector, launcher, control, callHome, s
     enableFleet = false,
     fleetHost,
     fleetPort,
+    inspectChildren = false,
+    inspectBase,
     debugHost,
     debugPort
   }) {
@@ -142,7 +144,9 @@ export function createHarness({ config, injector, launcher, control, callHome, s
       enableCallHome,
       enableFleet,
       fleetHost: fleetHost || config.callHomeHost,
-      fleetPort: fleetPort || config.callHomePort
+      fleetPort: fleetPort || config.callHomePort,
+      inspectChildren,
+      inspectBase: inspectBase || 9500
     })
 
     const launched = await launch({

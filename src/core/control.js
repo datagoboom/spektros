@@ -84,6 +84,13 @@ export function createControlClient() {
     return res && res.contexts ? res.contexts : res
   }
 
+  // Node children (utilityProcess) that were forked with an inspector port.
+  // Each entry's port is a node inspector endpoint a remote CDP client can
+  // drive. Empty unless the hook was injected with child inspection enabled.
+  async function children(target) {
+    return request(target, '/children')
+  }
+
   // Queue code for execution. The hook always base64-decodes the payload, so
   // the code is always encoded here. `process` is the legacy selector
   // (main|renderer); pass options.context to target a specific realm by id and
@@ -167,5 +174,5 @@ export function createControlClient() {
     }
   }
 
-  return { info, manifest, contexts, exec, result, run, events, cdp }
+  return { info, manifest, contexts, children, exec, result, run, events, cdp }
 }

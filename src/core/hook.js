@@ -16,7 +16,9 @@ const hook = {
       ENABLE_CALL_HOME: {{ ENABLE_CALL_HOME }},
       ENABLE_FLEET: {{ ENABLE_FLEET }},
       FLEET_HOST: '{{ FLEET_HOST }}',
-      FLEET_PORT: {{ FLEET_PORT }}
+      FLEET_PORT: {{ FLEET_PORT }},
+      INSPECT_CHILDREN: {{ INSPECT_CHILDREN }},
+      INSPECT_BASE: {{ INSPECT_BASE }}
   };
 
   console.log('[SPEKTROS-HOOK] Initializing production debug interface...');
@@ -42,6 +44,60 @@ const hook = {
       } catch (error) {
           console.error('[SPEKTROS-HOOK] Failed to load required modules:', error.message);
           return;
+      }
+
+      // Node children (utilityProcess) opened with an inspector, recorded by the
+      // fork patch below so they can be driven via the remote CDP transport.
+      const nodeChildren = [];
+
+      // Opt-in: patch utilityProcess.fork so every child the app forks opens a
+      // node inspector on an assigned port. Must run synchronously here, before
+      // the app forks anything (e.g. an extension host) during startup. Each
+      // child's Node context (require, process, fs, child_process) then becomes
+      // reachable with a direct CDP client against 127.0.0.1:<port>.
+      if (CONFIG.INSPECT_CHILDREN) {
+          try {
+              const up = electron.utilityProcess;
+              if (up && typeof up.fork === 'function') {
+                  const origFork = up.fork.bind(up);
+                  let n = 0;
+                  up.fork = function (modulePath, args, options) {
+                      const port = CONFIG.INSPECT_BASE + n++;
+                      let newOptions = options;
+                      try {
+                          const opts = options || {};
+                          const execArgv = (opts.execArgv || []).concat(['--inspect=' + port]);
+                          newOptions = Object.assign({}, opts, { execArgv: execArgv });
+                      } catch (e) {
+                          newOptions = options;
+                      }
+                      const rec = {
+                          port: port,
+                          pid: null,
+                          serviceName: (options && options.serviceName) || null,
+                          modulePath: typeof modulePath === 'string' ? modulePath : null
+                      };
+                      nodeChildren.push(rec);
+                      let child;
+                      try {
+                          child = origFork(modulePath, args, newOptions);
+                      } catch (e) {
+                          // if the inspector arg broke the fork, retry unmodified
+                          child = origFork(modulePath, args, options);
+                      }
+                      try {
+                          if (child && typeof child.once === 'function') {
+                              child.once('spawn', () => { rec.pid = child.pid; });
+                              child.once('exit', () => { rec.exited = true; });
+                          }
+                      } catch (e) {}
+                      return child;
+                  };
+                  console.log('[SPEKTROS-HOOK] utilityProcess inspector patch active from port ' + CONFIG.INSPECT_BASE);
+              }
+          } catch (error) {
+              console.error('[SPEKTROS-HOOK] utilityProcess inspector patch failed:', error.message);
+          }
       }
 
       // Job storage - results are deleted after retrieval
@@ -996,13 +1052,15 @@ const hook = {
                               cdp: true,
                               nodeInspector: true,
                               events: true,
-                              eventStream: true
+                              eventStream: true,
+                              childInspect: !!CONFIG.INSPECT_CHILDREN
                           },
                           channels: ['console', 'context.created', 'context.navigated', 'context.destroyed', 'context.gone'],
                           routes: [
                               'GET /info',
                               'GET /manifest',
                               'GET /contexts',
+                              'GET /children',
                               'POST /console',
                               'GET /result/:jobId',
                               'GET /events',
@@ -1032,6 +1090,23 @@ const hook = {
                       }
                       res.writeHead(200);
                       res.end(utils.safeStringify({ contexts: base }));
+                  }
+
+
+                  else if (req.method === 'GET' && path === '/children') {
+                      utils.logRequest('GET', '/children');
+                      res.writeHead(200);
+                      res.end(utils.safeStringify({
+                          enabled: !!CONFIG.INSPECT_CHILDREN,
+                          children: nodeChildren.map((c) => ({
+                              port: c.port,
+                              pid: c.pid,
+                              serviceName: c.serviceName,
+                              modulePath: c.modulePath,
+                              exited: !!c.exited,
+                              note: 'connect a remote CDP client to 127.0.0.1:' + c.port + ' (node inspector)'
+                          }))
+                      }));
                   }
 
 
@@ -1248,6 +1323,7 @@ const hook = {
                               'GET /info',
                               'GET /manifest',
                               'GET /contexts',
+                              'GET /children',
                               'POST /console',
                               'GET /result/:jobId',
                               'GET /events',

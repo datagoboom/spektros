@@ -331,7 +331,17 @@ server.registerTool(
         .optional()
         .describe('dial out to the fleet relay for NAT-friendly control (default false)'),
       fleetHost: z.string().optional().describe('fleet relay host (defaults to this server)'),
-      fleetPort: z.number().optional().describe('fleet relay port (defaults to this server)')
+      fleetPort: z.number().optional().describe('fleet relay port (defaults to this server)'),
+      inspectChildren: z
+        .boolean()
+        .optional()
+        .describe(
+          'patch utilityProcess.fork so node children (e.g. an extension host) open inspectors (default false)'
+        ),
+      inspectBase: z
+        .number()
+        .optional()
+        .describe('base inspector port for node children (default 9500)')
     }
   },
   tool(
@@ -346,7 +356,9 @@ server.registerTool(
       enableCallHome,
       enableFleet,
       fleetHost: fleetHostArg,
-      fleetPort: fleetPortArg
+      fleetPort: fleetPortArg,
+      inspectChildren,
+      inspectBase
     }) => {
       requireAsar(asarPath)
       const id = uuid || uuidv4()
@@ -363,7 +375,9 @@ server.registerTool(
         enableCallHome: enableCallHome ?? true,
         enableFleet: enableFleet ?? false,
         fleetHost: fleetHostArg || fleetHost,
-        fleetPort: fleetPortArg || fleetPort || config.callHomePort
+        fleetPort: fleetPortArg || fleetPort || config.callHomePort,
+        inspectChildren: inspectChildren ?? false,
+        inspectBase: inspectBase || 9500
       })
       store.recordInjection(result.uuid, result.token)
       return {
@@ -442,6 +456,17 @@ server.registerTool(
     inputSchema: { ...targetShape }
   },
   tool(async (args) => control.info(resolveTarget(args)))
+)
+
+server.registerTool(
+  'list_node_children',
+  {
+    title: 'List node children',
+    description:
+      "List the target's node utilityProcess children that were forked with an inspector port (requires injecting with inspectChildren). Each entry's port is a node inspector endpoint; connect with rdp_connect {port} and drive it with rdp_send Runtime.evaluate to reach that child's Node context (require, process, fs, child_process). This is how the extension host and similar utility children are reached.",
+    inputSchema: { ...targetShape }
+  },
+  tool(async (args) => control.children(resolveTarget(args)))
 )
 
 server.registerTool(
@@ -911,6 +936,16 @@ server.registerTool(
         .boolean()
         .optional()
         .describe('inject a dial-out hook that registers with the fleet relay (default false)'),
+      inspectChildren: z
+        .boolean()
+        .optional()
+        .describe(
+          'open node inspectors on utilityProcess children (e.g. an extension host); default false'
+        ),
+      inspectBase: z
+        .number()
+        .optional()
+        .describe('base inspector port for node children (default 9500)'),
       timeout: z.number().optional().describe('ms to wait for the beacon (default 30000)')
     }
   },
