@@ -1,104 +1,177 @@
 # Spektros
 
-Spektros is a powerful security analysis and injection tool designed for Electron applications. It provides a modern, user-friendly interface for analyzing and manipulating Electron apps through various security-focused features. **This app still has a lot of bugs**. Mostly UI stuff that needs time to debug. Feel free to submit an issue or a PR.
+Spektros is a security analysis and dynamic instrumentation tool for Electron applications. It injects a control hook into a target app, then drives the running process over an authenticated local protocol: enumerating execution contexts, running code in any of them, attaching the DevTools Protocol, streaming events, and running security probes.
 
-## Overview
+It is built as a framework-agnostic core (`src/core`) with three clients over the same engine:
 
-Spektros consists of two main modules:
+- a desktop GUI (`src/main`, `src/preload`, `src/renderer`)
+- an MCP server (`src/mcp`) that exposes the core as agent tools over stdio
+- a CLI (`src/cli`)
 
-### Analysis Module
+The GUI still has open issues, mostly in the UI. Issues and PRs are welcome.
 
-![Analysis Module](./docs/analysis.png)
+## Architecture
 
-The Analysis module provides a comprehensive code analysis environment with:
+`src/core` contains no Electron or UI imports. The clients are thin adapters over it.
 
-- File tree navigation and code editing
-- Syntax highlighting for multiple programming languages
-- File content beautification
-- Tab-based file management
-- Advanced search and replace functionality
-- Support for various file types including:
-  - JavaScript/TypeScript
-  - Python, Java, C/C++
-  - Web technologies (HTML, CSS, SCSS)
-  - Configuration files (JSON, YAML, TOML)
-  - Documentation (Markdown, RST)
+| Module         | Purpose                                                         |
+| -------------- | --------------------------------------------------------------- |
+| `config.js`    | Default runtime configuration (paths, hosts, ports, timeouts)   |
+| `asar.js`      | ASAR extract, search, repack, file tree                         |
+| `hook.js`      | The control hook injected into the target (a templated string)  |
+| `inject.js`    | Injection engine: asar and unpacked apps, backups, ESM support  |
+| `callhome.js`  | Receives beacons from injected apps (EventEmitter)              |
+| `control.js`   | Client for the hook control contract (used by every adapter)    |
+| `session.js`   | Session registry built from beacons                             |
+| `launcher.js`  | Spawns and tears down target processes as process groups        |
+| `harness.js`   | Provision and deprovision (inject, launch, wait, restore)       |
+| `probes.js`    | Security probe registry and suite runner                        |
+| `cdptools.js`  | Higher level CDP recipes (evaluate, screenshot, intercept, DOM) |
+| `cdpclient.js` | Remote CDP transport over a browser `--remote-debugging-port`   |
+| `fleet.js`     | Dial-out relay for hooks behind NAT                             |
 
-### Injector Module
+## The control hook
 
-![Injector Module](./docs/injection.png)
+`inject.js` prepends `hook.js` to the target's main script. The hook starts an HTTP control server inside the app and, when enabled, sends periodic call-home beacons carrying its `uuid`, control token, and port.
 
-The Injector module enables dynamic analysis and manipulation of running Electron applications:
+Every control request must carry the token in the `x-spektros-token` header. The token is generated per injection and checked with a constant-time comparison. Without it, the endpoints return 401.
 
-- ASAR file injection capabilities
-- Real-time process monitoring
-- Custom payload injection
-- Debug port configuration
-- Call-home functionality
-- Terminal integration
-- Process information gathering
-- IPC monitoring
-- Cookie management
-- App information display
+### Control contract
 
-## Getting Started
+| Method and path                         | Purpose                                                                  |
+| --------------------------------------- | ------------------------------------------------------------------------ |
+| `GET /info`                             | App, system, and window information                                      |
+| `GET /manifest`                         | Hook version, contract generation, feature flags, event channels, routes |
+| `GET /contexts[?targets=1]`             | The execution context graph (see below)                                  |
+| `POST /console`                         | Queue code for execution, returns `{ jobId }`                            |
+| `GET /result/:jobId`                    | Fetch a job result (consumed once terminal)                              |
+| `GET /events[?since=&channels=]`        | Poll the event bus by cursor                                             |
+| `GET /events/stream[?since=&channels=]` | Server-sent event stream                                                 |
+| `POST /cdp/attach`                      | Attach a CDP session to a context                                        |
+| `POST /cdp/send`                        | Send one CDP command                                                     |
+| `GET /cdp/events?session=&since=`       | Poll buffered CDP events by cursor                                       |
+| `POST /cdp/detach`                      | Detach a CDP session                                                     |
+| `GET /cdp/sessions`                     | List active CDP sessions                                                 |
 
-### Prerequisites
+`POST /console` body: `{ data, process?, context?, world? }`. `data` is base64-encoded source. `process` is the legacy selector (`main` or `renderer`). `context` targets a specific realm by id. `world` selects a renderer world (`main`, `isolated`, or a numeric world id). The result is projected to a JSON-safe shape before it is returned, so values such as DOM nodes, functions, class instances, and cycles do not break serialization.
 
-- Node.js (Latest LTS version recommended)
-- npm or yarn package manager
+## Execution contexts
 
-### Installation
+The hook enumerates every execution context and gives each a stable id. `GET /contexts` returns the graph.
 
-1. Clone the repository
-2. Install dependencies:
+| Id form                     | Context                                                                    |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `main`                      | The node main process                                                      |
+| `wc:<id>`                   | A webContents (window, webview, browserView, devtools, background page)    |
+| `wc:<id>/frame:<fid>`       | A subframe, including a cross-origin iframe                                |
+| `proc:<pid>`                | A utilityProcess or GPU child, enumerated from `app.getAppMetrics`         |
+| `wc:<id>#target:<targetId>` | A CDP worker, service worker, or OOP iframe target (requires `?targets=1`) |
+
+Reachability:
+
+- `main`: code evaluation in the node context, and CDP via the node `inspector` module.
+- `wc:<id>` and frames: code evaluation in the page world or an isolated world, and CDP via `webContents.debugger`.
+- Workers, service workers, and OOP iframes: discoverable with `?targets=1`. Execution requires the remote debugging transport (see below), because `webContents.debugger` does not round-trip flattened sub-session responses in current Electron.
+- `proc:<pid>`: enumerated only. A utilityProcess child such as an app's extension host has no debugger hook here and is not driveable through the hook; reaching it requires that child's own inspector port.
+
+## Remote debugging transport
+
+`cdpclient.js` connects a DevTools Protocol client directly to an app's browser endpoint, which supports flattened multi-session CDP and can drive sub-targets the in-process hook cannot.
+
+Launch the target with `--remote-debugging-port=<port> --remote-allow-origins=*`, then connect. The client turns on `Target.setAutoAttach` at the browser session and cascades it to every attached session, so pages and their nested workers and iframes attach and their sessions are tracked. Attaching to a target id returns the tracked session, which is required for workers (a direct `Target.attachToTarget` on the browser session does not yield a working session for a worker).
+
+MCP tools: `rdp_connect`, `rdp_targets`, `rdp_attach`, `rdp_send`, `rdp_events`, `rdp_close`.
+
+## Events
+
+The event bus carries context lifecycle and console output from every webContents. Channels: `console`, `context.created`, `context.navigated`, `context.destroyed`, `context.gone`. Consumers poll `GET /events?since=<cursor>` or hold `GET /events/stream` for push with backlog replay.
+
+## Probes and scanning
+
+A probe is a code snippet run in the target plus an evaluation that produces a pass or fail verdict. The suite runner drives a set of probes against one target and returns a report.
+
+Built-in probes: `context-isolation`, `node-integration`, `sandbox`, `web-security`, `devtools-closed`, `renderer-node-unreachable`.
+
+The CLI `scan` command provisions a target, runs the suite, prints a report, and tears the target down, exiting non-zero when a probe fails.
+
+## Injection
+
+`inject.js` supports two target shapes:
+
+- An `.asar` file: extract, prepend the hook to the main script, back up the original, repack.
+- An unpacked app directory or a main script file: prepend the hook on disk, backing up the entry file. No repack.
+
+The main script is resolved from `package.json` `main` first, then common names, then a file scan. ESM entries (`.mjs`, or a non-`.cjs` file in a `"type":"module"` package) are supported by prepending a `createRequire` shim so the CommonJS hook's `require` resolves. Backups are restored on deprovision.
+
+ASAR integrity validation (macOS and Windows) is not handled; Linux does not enforce it.
+
+## Fleet transport
+
+For hooks that cannot accept inbound connections, `fleet.js` runs a relay. The hook dials out, registers, and long-polls for commands, relaying each to its own loopback control server. The control client routes a fleet target through the relay, so the full control contract works over the outbound channel. The MCP server runs the relay when `SPEKTROS_FLEET_PORT` is set, and injection enables dial-out when `enableFleet` is passed.
+
+## MCP server
+
+Build and run:
+
+```bash
+npm run build:headless
+npm run mcp
+```
+
+The server exposes the core over stdio. stdout carries JSON-RPC only; core logging is routed to stderr. Tool groups:
+
+- Sessions and status: `server_status`, `list_sessions`, `get_session`
+- Static analysis: `analyze_asar`, `search_asar`, `read_asar_file`
+- Injection and backups: `inject_hook`, `inject_payload`, `list_backups`, `restore_backup`, `delete_backup`
+- Live target: `app_info`, `manifest`, `list_contexts`, `run_code`, `get_events`
+- CDP (in-process): `cdp_attach`, `cdp_send`, `cdp_events`, `cdp_detach`, `cdp_sessions`
+- CDP (remote transport): `rdp_connect`, `rdp_targets`, `rdp_attach`, `rdp_send`, `rdp_events`, `rdp_close`
+- Bug-finder recipes: `screenshot`, `capture_dom`, `intercept_once`
+- Process lifecycle: `launch_app`, `stop_app`, `list_processes`, `get_process_logs`, `provision`, `deprovision`
+- Probes: `list_probes`, `run_probe`, `run_suite`
+- Fleet: `fleet_sessions`
+
+Target resolution accepts a known session `uuid` or explicit `ip`, `port`, and `token`. When a fleet relay is active and a uuid is registered there, it is driven over the relay automatically.
+
+## CLI
+
+Build and run:
+
+```bash
+npm run build:headless
+node out/cli/index.mjs <command>
+```
+
+The build installs a `spektros` bin pointing at `out/cli/index.mjs`.
+
+Commands:
+
+- `probes` lists the available probes.
+- `analyze <app.asar> [--glob <pattern>] [--search <query>]` lists or searches an archive.
+- `scan <app.asar> --command <bin> [--arg <a>]... [--env KEY=VAL]... [--uuid <id>] [--isolate] [--probe <id>]... [--timeout <ms>] [--keep] [--json]` provisions, runs the suite, prints a report, and deprovisions.
+
+On headless Linux, wrap the app with a virtual display, for example `--command xvfb-run --arg <bin>`.
+
+## Building and running the GUI
 
 ```bash
 npm install
-# or
-yarn install
+npm run dev     # development
+npm run start   # preview a build
+npm run build   # package with electron-vite
 ```
 
-### Running the Application
+Platform packaging: `build:linux`, `build:win`, `build:mac`.
 
-```bash
-npm start
-# or
-yarn start
-```
+## Environment variables
 
-## Usage Guide
+| Variable                 | Effect                                            |
+| ------------------------ | ------------------------------------------------- |
+| `SPEKTROS_USER_DATA`     | Base path for payloads, backups, and temp data    |
+| `SPEKTROS_CALLHOME_HOST` | Call-home bind host                               |
+| `SPEKTROS_CALLHOME_PORT` | Call-home port                                    |
+| `SPEKTROS_FLEET_PORT`    | Enables the fleet relay on this port (MCP server) |
 
-### Analysis Module
+## Security
 
-1. Load an ASAR file using the file browser
-2. Navigate the file tree to locate files of interest
-3. Use the search functionality to find specific code patterns
-4. Edit files directly in the built-in code editor
-5. Use the beautify feature to format code
-6. Save changes and repack the ASAR file when ready
-
-### Injector Module
-
-1. Select an ASAR file for injection
-2. Configure injection parameters (debug port, call-home settings)
-3. Inject the hook into the target application
-4. Monitor connected applications
-5. Use the terminal to execute custom payloads
-6. Monitor IPC communication and cookies
-7. View detailed application information
-
-## Technical Features
-
-- Modern React-based UI with Material-UI components
-- Real-time theme switching with smooth transitions
-- Persistent settings storage
-- File system integration
-- Process management
-- IPC communication monitoring
-- Terminal integration
-- Custom payload system
-
-## Security Note
-
-This tool is designed for security analysis and testing purposes. Always ensure you have proper authorization before using it on any application.
+This tool is for security analysis and testing. Obtain authorization before using it against any application. The control endpoints grant code execution inside the target and are gated only by the per-injection token, so the control host and token are sensitive.
