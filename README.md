@@ -2,13 +2,12 @@
 
 Spektros is a security analysis and dynamic instrumentation tool for Electron applications. It injects a control hook into a target app, then drives the running process over an authenticated local protocol: enumerating execution contexts, running code in any of them, attaching the DevTools Protocol, streaming events, and running security probes.
 
-It is built as a framework-agnostic core (`src/core`) with three clients over the same engine:
+It is built as a framework-agnostic core (`src/core`). The primary clients are headless:
 
-- a desktop GUI (`src/main`, `src/preload`, `src/renderer`)
 - an MCP server (`src/mcp`) that exposes the core as agent tools over stdio
 - a CLI (`src/cli`)
 
-The GUI still has open issues, mostly in the UI. Issues and PRs are welcome.
+A desktop GUI (`src/main`, `src/preload`, `src/renderer`) is also present over the same core. See the note at the end.
 
 ## Architecture
 
@@ -152,17 +151,6 @@ Commands:
 
 On headless Linux, wrap the app with a virtual display, for example `--command xvfb-run --arg <bin>`.
 
-## Building and running the GUI
-
-```bash
-npm install
-npm run dev     # development
-npm run start   # preview a build
-npm run build   # package with electron-vite
-```
-
-Platform packaging: `build:linux`, `build:win`, `build:mac`.
-
 ## Environment variables
 
 | Variable                 | Effect                                            |
@@ -175,3 +163,7 @@ Platform packaging: `build:linux`, `build:win`, `build:mac`.
 ## Security
 
 This tool is for security analysis and testing. Obtain authorization before using it against any application. The control endpoints grant code execution inside the target and are gated only by the per-injection token, so the control host and token are sensitive.
+
+## GUI
+
+A desktop GUI over the same core exists in `src/main`, `src/preload`, and `src/renderer`. It has open issues, mostly in the UI. Run it with `npm run dev` (development) or `npm run start` (preview a build); package it with `npm run build` and the per-platform `build:linux`, `build:win`, `build:mac` scripts.
