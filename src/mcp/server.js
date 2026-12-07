@@ -24,6 +24,7 @@ import {
   createSessionStore,
   createProbeRegistry,
   createCdpTools,
+  createCdpClient,
   runProbe,
   runSuite
 } from '../core/index.js'
@@ -50,6 +51,18 @@ callHome.on('beacon', (appInfo) => store.upsertBeacon(appInfo))
 const harness = createHarness({ config, injector, launcher, control, callHome, store })
 const probes = createProbeRegistry()
 const cdptools = createCdpTools(control)
+
+// Remote CDP clients (browser DevTools endpoint), keyed by host:port.
+const rdpClients = new Map()
+function rdpKey(host, port) {
+  return `${host || '127.0.0.1'}:${port}`
+}
+function getRdp({ host, port }) {
+  if (!port) throw new Error('port is required')
+  const c = rdpClients.get(rdpKey(host, port))
+  if (!c) throw new Error(`no rdp connection for ${rdpKey(host, port)}; call rdp_connect first`)
+  return c
+}
 
 // Optional fleet dial-out relay: when SPEKTROS_FLEET_PORT is set, dial-out
 // hooks register here and are driven over the outbound channel.
@@ -601,6 +614,103 @@ server.registerTool(
   tool(async (args) => control.cdp.sessions(resolveTarget(args)))
 )
 
+const rdpShape = {
+  host: z.string().optional().describe('DevTools endpoint host (default 127.0.0.1)'),
+  port: z.number().describe('the --remote-debugging-port the app was launched with')
+}
+
+server.registerTool(
+  'rdp_connect',
+  {
+    title: 'RDP connect',
+    description:
+      "Connect a CDP client to an app's browser DevTools endpoint (the app must have been launched with --remote-debugging-port=<port> --remote-allow-origins=*). This transport supports flattened multi-session CDP, so unlike the in-hook debugger it can drive sub-targets: renderer workers, service workers, and out-of-process iframes. Use rdp_targets then rdp_attach then rdp_send.",
+    inputSchema: { ...rdpShape }
+  },
+  tool(async ({ host, port }) => {
+    const key = rdpKey(host, port)
+    let c = rdpClients.get(key)
+    if (!c || !c.isConnected()) {
+      c = createCdpClient()
+      const info = await c.connect({ host: host || '127.0.0.1', port })
+      rdpClients.set(key, c)
+      return { connection: key, ...info }
+    }
+    return { connection: key, ...(c.browser() || {}), note: 'already connected' }
+  })
+)
+
+server.registerTool(
+  'rdp_targets',
+  {
+    title: 'RDP targets',
+    description:
+      'List all CDP targets from the browser endpoint (pages, iframes, workers, service_workers, shared_workers, browser). Each has a targetId to pass to rdp_attach.',
+    inputSchema: { ...rdpShape }
+  },
+  tool(async ({ host, port }) => ({ targets: await getRdp({ host, port }).getTargets() }))
+)
+
+server.registerTool(
+  'rdp_attach',
+  {
+    title: 'RDP attach',
+    description:
+      'Attach a flattened session to a target (by targetId from rdp_targets) and return its sessionId. Pass that sessionId to rdp_send to run commands inside that realm (e.g. a worker).',
+    inputSchema: { ...rdpShape, targetId: z.string().describe('targetId from rdp_targets') }
+  },
+  tool(async ({ host, port, targetId }) => ({
+    sessionId: await getRdp({ host, port }).attach(targetId)
+  }))
+)
+
+server.registerTool(
+  'rdp_send',
+  {
+    title: 'RDP send',
+    description:
+      'Send a raw CDP command over the remote transport. Omit sessionId for the browser session; pass a sessionId from rdp_attach to run inside that sub-target (this is what actually reaches worker/iframe execution). Example: Runtime.evaluate with {expression, returnByValue:true}.',
+    inputSchema: {
+      ...rdpShape,
+      method: z.string().describe('CDP method, e.g. Runtime.evaluate'),
+      params: z.record(z.string(), z.any()).optional().describe('CDP command params'),
+      sessionId: z.string().optional().describe('sub-target sessionId from rdp_attach')
+    }
+  },
+  tool(async ({ host, port, method, params, sessionId }) =>
+    getRdp({ host, port }).send(method, params || {}, sessionId)
+  )
+)
+
+server.registerTool(
+  'rdp_events',
+  {
+    title: 'RDP events',
+    description:
+      'Poll buffered CDP events received over the remote transport since a cursor (each carries its sessionId). Enable a domain first (e.g. Runtime.enable, Target.setDiscoverTargets).',
+    inputSchema: { ...rdpShape, since: z.number().optional().describe('events with seq > since') }
+  },
+  tool(async ({ host, port, since }) => getRdp({ host, port }).events(since || 0))
+)
+
+server.registerTool(
+  'rdp_close',
+  {
+    title: 'RDP close',
+    description: 'Close a remote CDP connection.',
+    inputSchema: { ...rdpShape }
+  },
+  tool(async ({ host, port }) => {
+    const key = rdpKey(host, port)
+    const c = rdpClients.get(key)
+    if (c) {
+      c.close()
+      rdpClients.delete(key)
+    }
+    return { closed: true, connection: key }
+  })
+)
+
 server.registerTool(
   'fleet_sessions',
   {
@@ -901,6 +1011,13 @@ async function shutdown(code) {
   shuttingDown = true
   await launcher.stopAll().catch(() => {})
   if (fleet) await fleet.stop().catch(() => {})
+  for (const c of rdpClients.values()) {
+    try {
+      c.close()
+    } catch {
+      // ignore
+    }
+  }
   process.exit(code)
 }
 process.on('SIGINT', () => shutdown(0))
