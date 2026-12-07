@@ -49,6 +49,13 @@ export function createControlClient() {
     return request(target, '/info')
   }
 
+  // Capability manifest: hook version, contract generation, feature flags,
+  // event channels and routes. Lets a caller discover what a target supports
+  // before driving it, which matters across a fleet of mixed hook versions.
+  async function manifest(target) {
+    return request(target, '/manifest')
+  }
+
   // Enumerate the target's execution contexts (the realm graph): main, every
   // webContents (windows, webviews, browserViews, devtools) and their
   // subframes, each with a stable id usable as the `context` of exec/run.
@@ -137,5 +144,5 @@ export function createControlClient() {
     }
   }
 
-  return { info, contexts, exec, result, run, events, cdp }
+  return { info, manifest, contexts, exec, result, run, events, cdp }
 }

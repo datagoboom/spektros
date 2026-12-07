@@ -87,6 +87,21 @@ const hook = {
           }
       };
 
+      // Structured error body: keeps \`error\` as the human message for back
+      // compat, and adds a machine-readable code and an actionable hint when known.
+      const errBody = (e) => {
+          const o = { error: e && e.message ? e.message : String(e) };
+          if (e && e.code) o.code = e.code;
+          if (e && e.hint) o.hint = e.hint;
+          return o;
+      };
+      const tagged = (message, code, hint) => {
+          const e = new Error(message);
+          e.code = code;
+          e.hint = hint;
+          return e;
+      };
+
       // Store the actual debug port used by the server
       let actualDebugPort = CONFIG.DEBUG_PORT;
 
@@ -265,20 +280,20 @@ const hook = {
           let m = id.match(/^wc:(\\d+)\\/frame:(\\d+)$/);
           if (m) {
               const wc = electron.webContents.fromId(Number(m[1]));
-              if (!wc) throw new Error('context gone: webContents ' + m[1] + ' has closed');
+              if (!wc) throw tagged('context gone: webContents ' + m[1] + ' has closed', 'context_gone', 'list contexts again to refresh ids');
               const fid = Number(m[2]);
               const frames = safe(() => wc.mainFrame.framesInSubtree, []);
               const frame = frames.find((f) => f.frameTreeNodeId === fid);
-              if (!frame) throw new Error('context gone: frame ' + fid + ' not in webContents ' + m[1] + ' (navigated or detached)');
+              if (!frame) throw tagged('context gone: frame ' + fid + ' not in webContents ' + m[1] + ' (navigated or detached)', 'context_gone', 'list contexts again to refresh ids');
               return { kind: 'frame', frame: frame };
           }
           m = id.match(/^wc:(\\d+)$/);
           if (m) {
               const wc = electron.webContents.fromId(Number(m[1]));
-              if (!wc) throw new Error('context gone: webContents ' + m[1] + ' has closed');
+              if (!wc) throw tagged('context gone: webContents ' + m[1] + ' has closed', 'context_gone', 'list contexts again to refresh ids');
               return { kind: 'wc', wc: wc };
           }
-          throw new Error('unrecognized context id: ' + id + ' (use main, wc:<id> or wc:<id>/frame:<fid>)');
+          throw tagged('unrecognized context id: ' + id + ' (use main, wc:<id> or wc:<id>/frame:<fid>)', 'bad_context_id', 'use an id returned by /contexts');
       };
 
       // Wrap renderer-side code so a thrown error returns as structured data
@@ -390,7 +405,7 @@ const hook = {
 
           const attachWc = (wc, contextId) => {
               if (wc.debugger.isAttached()) {
-                  throw new Error('a debugger is already attached to ' + contextId + ' (devtools open or another session). Detach it first.');
+                  throw tagged('a debugger is already attached to ' + contextId + ' (devtools open or another session).', 'debugger_busy', 'detach the other session or close devtools, then retry');
               }
               wc.debugger.attach('1.3');
               const id = 'cdp:' + utils.generateJobId();
@@ -450,13 +465,13 @@ const hook = {
               },
               send: (sessionId, method, params) => {
                   const s = sessions.get(sessionId);
-                  if (!s) throw new Error('no such cdp session: ' + sessionId);
+                  if (!s) throw tagged('no such cdp session: ' + sessionId, 'no_session', 'attach first; sessions do not survive a hook restart');
                   if (!method) throw new Error('method is required (e.g. Runtime.evaluate)');
                   return withTimeout(Promise.resolve().then(() => s.send(method, params)), CONFIG.JOB_TIMEOUT, 'cdp ' + method);
               },
               events: (sessionId, since) => {
                   const s = sessions.get(sessionId);
-                  if (!s) throw new Error('no such cdp session: ' + sessionId);
+                  if (!s) throw tagged('no such cdp session: ' + sessionId, 'no_session', 'attach first; sessions do not survive a hook restart');
                   const from = Number(since) || 0;
                   return {
                       session: sessionId,
@@ -468,7 +483,7 @@ const hook = {
               },
               detach: (sessionId) => {
                   const s = sessions.get(sessionId);
-                  if (!s) throw new Error('no such cdp session: ' + sessionId);
+                  if (!s) throw tagged('no such cdp session: ' + sessionId, 'no_session', 'attach first; sessions do not survive a hook restart');
                   s.detach();
                   sessions.delete(sessionId);
                   return { detached: true, session: sessionId };
@@ -713,7 +728,7 @@ const hook = {
               // Reject any control request without the correct token.
               if (!utils.authorized(req)) {
                   res.writeHead(401);
-                  res.end(utils.safeStringify({ error: 'Unauthorized' }));
+                  res.end(utils.safeStringify({ error: 'Unauthorized', code: 'unauthorized', hint: 'send the x-spektros-token control token header' }));
                   return;
               }
 
@@ -728,6 +743,41 @@ const hook = {
                       const info = getAppInfo();
                       res.writeHead(200);
                       res.end(utils.safeStringify(info));
+                  }
+
+
+                  else if (req.method === 'GET' && path === '/manifest') {
+                      utils.logRequest('GET', '/manifest');
+                      res.writeHead(200);
+                      res.end(utils.safeStringify({
+                          hook: 'spektros',
+                          hookVersion: '3.0',
+                          contract: 2,
+                          app: { uuid: CONFIG.APP_UUID, name: safe(() => app.getName(), null) },
+                          features: {
+                              contextGraph: true,
+                              isolatedWorlds: true,
+                              cdp: true,
+                              nodeInspector: true,
+                              events: true,
+                              eventStream: true
+                          },
+                          channels: ['console', 'context.created', 'context.navigated', 'context.destroyed', 'context.gone'],
+                          routes: [
+                              'GET /info',
+                              'GET /manifest',
+                              'GET /contexts',
+                              'POST /console',
+                              'GET /result/:jobId',
+                              'GET /events',
+                              'GET /events/stream',
+                              'POST /cdp/attach',
+                              'POST /cdp/send',
+                              'GET /cdp/events',
+                              'POST /cdp/detach',
+                              'GET /cdp/sessions'
+                          ]
+                      }));
                   }
 
 
@@ -804,6 +854,8 @@ const hook = {
                                       jobManager.setResult(jobId, {
                                           status: 'error',
                                           error: error.message,
+                                          code: error.code,
+                                          hint: error.hint,
                                           stack: error.rendererStack || error.stack,
                                           context: contextId
                                       });
@@ -849,6 +901,8 @@ const hook = {
                           completed: job.completed || null,
                           result: job.result || null,
                           error: job.error || null,
+                          code: job.code || null,
+                          hint: job.hint || null,
                           stack: job.stack || null
                       }));
                   }
@@ -886,14 +940,14 @@ const hook = {
                   else if (req.method === 'POST' && path === '/cdp/attach') {
                       let payload;
                       try { payload = await readJsonBody(req); }
-                      catch (e) { res.writeHead(400); res.end(utils.safeStringify({ error: e.message })); return; }
+                      catch (e) { res.writeHead(400); res.end(utils.safeStringify(errBody(e))); return; }
                       try {
                           const s = cdp.attach(payload.context || 'main');
                           utils.logRequest('POST', '/cdp/attach');
                           res.writeHead(200);
                           res.end(utils.safeStringify({ session: s.id, context: s.context, kind: s.kind }));
                       } catch (e) {
-                          res.writeHead(400); res.end(utils.safeStringify({ error: e.message }));
+                          res.writeHead(400); res.end(utils.safeStringify(errBody(e)));
                       }
                   }
 
@@ -901,13 +955,13 @@ const hook = {
                   else if (req.method === 'POST' && path === '/cdp/send') {
                       let payload;
                       try { payload = await readJsonBody(req); }
-                      catch (e) { res.writeHead(400); res.end(utils.safeStringify({ error: e.message })); return; }
+                      catch (e) { res.writeHead(400); res.end(utils.safeStringify(errBody(e))); return; }
                       try {
                           const result = await cdp.send(payload.session, payload.method, payload.params);
                           res.writeHead(200);
                           res.end(utils.safeStringify({ session: payload.session, method: payload.method, result: result }));
                       } catch (e) {
-                          res.writeHead(400); res.end(utils.safeStringify({ error: e.message }));
+                          res.writeHead(400); res.end(utils.safeStringify(errBody(e)));
                       }
                   }
 
@@ -917,7 +971,7 @@ const hook = {
                           const out = cdp.events(url.searchParams.get('session'), url.searchParams.get('since'));
                           res.writeHead(200); res.end(utils.safeStringify(out));
                       } catch (e) {
-                          res.writeHead(400); res.end(utils.safeStringify({ error: e.message }));
+                          res.writeHead(400); res.end(utils.safeStringify(errBody(e)));
                       }
                   }
 
@@ -925,11 +979,11 @@ const hook = {
                   else if (req.method === 'POST' && path === '/cdp/detach') {
                       let payload;
                       try { payload = await readJsonBody(req); }
-                      catch (e) { res.writeHead(400); res.end(utils.safeStringify({ error: e.message })); return; }
+                      catch (e) { res.writeHead(400); res.end(utils.safeStringify(errBody(e))); return; }
                       try {
                           res.writeHead(200); res.end(utils.safeStringify(cdp.detach(payload.session)));
                       } catch (e) {
-                          res.writeHead(400); res.end(utils.safeStringify({ error: e.message }));
+                          res.writeHead(400); res.end(utils.safeStringify(errBody(e)));
                       }
                   }
 
@@ -945,6 +999,7 @@ const hook = {
                           error: 'Not found',
                           availableRoutes: [
                               'GET /info',
+                              'GET /manifest',
                               'GET /contexts',
                               'POST /console',
                               'GET /result/:jobId',

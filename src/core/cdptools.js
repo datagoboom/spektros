@@ -104,5 +104,18 @@ export function createCdpTools(control) {
     })
   }
 
-  return { withSession, evaluate, screenshot, interceptOnce }
+  // Capture a realm's DOM as serialized HTML (an artifact). Reaches any
+  // webContents or frame, including a webview's, without its devtools.
+  async function captureDom(target, { context, maxBytes = 2000000 } = {}) {
+    const html = await evaluate(target, {
+      context,
+      expression: 'document.documentElement ? document.documentElement.outerHTML : ""',
+      returnByValue: true
+    })
+    const str = typeof html === 'string' ? html : String(html == null ? '' : html)
+    const truncated = str.length > maxBytes
+    return { bytes: str.length, truncated, html: truncated ? str.slice(0, maxBytes) : str }
+  }
+
+  return { withSession, evaluate, screenshot, interceptOnce, captureDom }
 }

@@ -395,6 +395,17 @@ server.registerTool(
 )
 
 server.registerTool(
+  'manifest',
+  {
+    title: 'Capability manifest',
+    description:
+      "Fetch a running target's capability manifest: hook version, contract generation, feature flags (contextGraph, isolatedWorlds, cdp, nodeInspector, events), event channels and routes. Check this before driving a target, especially across a fleet of mixed hook versions.",
+    inputSchema: { ...targetShape }
+  },
+  tool(async (args) => control.manifest(resolveTarget(args)))
+)
+
+server.registerTool(
   'list_contexts',
   {
     title: 'List contexts',
@@ -560,6 +571,29 @@ server.registerTool(
       return { format: shot.format, bytes: shot.bytes, savedTo: outPath }
     }
     return shot
+  })
+)
+
+server.registerTool(
+  'capture_dom',
+  {
+    title: 'Capture DOM',
+    description:
+      "Capture a realm's serialized DOM (document HTML) via CDP. Pass context (a wc:<id>, including a webview). With outPath the HTML is written to disk and the path returned; otherwise the HTML is returned (truncated at maxBytes).",
+    inputSchema: {
+      ...targetShape,
+      context: z.string().describe('webContents context id (wc:<id>)'),
+      maxBytes: z.number().optional().describe('truncate past this many bytes (default 2000000)'),
+      outPath: z.string().optional().describe('absolute path to write the HTML to')
+    }
+  },
+  tool(async ({ context, maxBytes, outPath, ...target }) => {
+    const dom = await cdptools.captureDom(resolveTarget(target), { context, maxBytes })
+    if (outPath) {
+      writeFileSync(outPath, dom.html)
+      return { bytes: dom.bytes, truncated: dom.truncated, savedTo: outPath }
+    }
+    return dom
   })
 )
 
