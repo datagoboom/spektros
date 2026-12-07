@@ -37,20 +37,21 @@ Every control request must carry the token in the `x-spektros-token` header. The
 
 ### Control contract
 
-| Method and path                         | Purpose                                                                  |
-| --------------------------------------- | ------------------------------------------------------------------------ |
-| `GET /info`                             | App, system, and window information                                      |
-| `GET /manifest`                         | Hook version, contract generation, feature flags, event channels, routes |
-| `GET /contexts[?targets=1]`             | The execution context graph (see below)                                  |
-| `POST /console`                         | Queue code for execution, returns `{ jobId }`                            |
-| `GET /result/:jobId`                    | Fetch a job result (consumed once terminal)                              |
-| `GET /events[?since=&channels=]`        | Poll the event bus by cursor                                             |
-| `GET /events/stream[?since=&channels=]` | Server-sent event stream                                                 |
-| `POST /cdp/attach`                      | Attach a CDP session to a context                                        |
-| `POST /cdp/send`                        | Send one CDP command                                                     |
-| `GET /cdp/events?session=&since=`       | Poll buffered CDP events by cursor                                       |
-| `POST /cdp/detach`                      | Detach a CDP session                                                     |
-| `GET /cdp/sessions`                     | List active CDP sessions                                                 |
+| Method and path                         | Purpose                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------- |
+| `GET /info`                             | App, system, and window information                                             |
+| `GET /manifest`                         | Hook version, contract generation, feature flags, event channels, routes        |
+| `GET /contexts[?targets=1]`             | The execution context graph (see below)                                         |
+| `GET /children`                         | Node utilityProcess children with inspector ports (when child inspection is on) |
+| `POST /console`                         | Queue code for execution, returns `{ jobId }`                                   |
+| `GET /result/:jobId`                    | Fetch a job result (consumed once terminal)                                     |
+| `GET /events[?since=&channels=]`        | Poll the event bus by cursor                                                    |
+| `GET /events/stream[?since=&channels=]` | Server-sent event stream                                                        |
+| `POST /cdp/attach`                      | Attach a CDP session to a context                                               |
+| `POST /cdp/send`                        | Send one CDP command                                                            |
+| `GET /cdp/events?session=&since=`       | Poll buffered CDP events by cursor                                              |
+| `POST /cdp/detach`                      | Detach a CDP session                                                            |
+| `GET /cdp/sessions`                     | List active CDP sessions                                                        |
 
 `POST /console` body: `{ data, process?, context?, world? }`. `data` is base64-encoded source. `process` is the legacy selector (`main` or `renderer`). `context` targets a specific realm by id. `world` selects a renderer world (`main`, `isolated`, or a numeric world id). The result is projected to a JSON-safe shape before it is returned, so values such as DOM nodes, functions, class instances, and cycles do not break serialization.
 
@@ -71,7 +72,7 @@ Reachability:
 - `main`: code evaluation in the node context, and CDP via the node `inspector` module.
 - `wc:<id>` and frames: code evaluation in the page world or an isolated world, and CDP via `webContents.debugger`.
 - Workers, service workers, and OOP iframes: discoverable with `?targets=1`. Execution requires the remote debugging transport (see below), because `webContents.debugger` does not round-trip flattened sub-session responses in current Electron.
-- `proc:<pid>`: enumerated only. A utilityProcess child such as an app's extension host has no debugger hook here and is not driveable through the hook; reaching it requires that child's own inspector port.
+- `proc:<pid>`: a utilityProcess or GPU child. Enumerated from `app.getAppMetrics` and not driveable through the hook. A node utilityProcess child (such as an app's extension host) becomes driveable when the hook is injected with child inspection enabled: it opens a node inspector on each child, reports them at `GET /children`, and the remote debugging transport connects to the child's inspector port.
 
 ## Remote debugging transport
 
@@ -79,7 +80,15 @@ Reachability:
 
 Launch the target with `--remote-debugging-port=<port> --remote-allow-origins=*`, then connect. The client turns on `Target.setAutoAttach` at the browser session and cascades it to every attached session, so pages and their nested workers and iframes attach and their sessions are tracked. Attaching to a target id returns the tracked session, which is required for workers (a direct `Target.attachToTarget` on the browser session does not yield a working session for a worker).
 
+The same client also connects to a node inspector endpoint (it reads the target websocket from `/json/list` when `/json/version` has none, and skips browser auto-attach). This is how a node utilityProcess child is driven: see child inspection below.
+
 MCP tools: `rdp_connect`, `rdp_targets`, `rdp_attach`, `rdp_send`, `rdp_events`, `rdp_close`.
+
+### Child inspection
+
+When the hook is injected with child inspection enabled (`inspectChildren`), it patches `utilityProcess.fork` at load so each child the app forks opens a node inspector on a port assigned from `inspectBase`. `GET /children` reports each child's service name, pid, and inspector port. Connecting the remote debugging transport to that port reaches the child's Node context (`require`, `process`, `fs`, `child_process`). This is the path to an app's extension host and similar node children, which are not CDP targets on the browser endpoint. It is opt-in because patching the fork path affects how the app spawns its children.
+
+MCP tool: `list_node_children`.
 
 ## Events
 
@@ -122,7 +131,7 @@ The server exposes the core over stdio. stdout carries JSON-RPC only; core loggi
 - Sessions and status: `server_status`, `list_sessions`, `get_session`
 - Static analysis: `analyze_asar`, `search_asar`, `read_asar_file`
 - Injection and backups: `inject_hook`, `inject_payload`, `list_backups`, `restore_backup`, `delete_backup`
-- Live target: `app_info`, `manifest`, `list_contexts`, `run_code`, `get_events`
+- Live target: `app_info`, `manifest`, `list_contexts`, `list_node_children`, `run_code`, `get_events`
 - CDP (in-process): `cdp_attach`, `cdp_send`, `cdp_events`, `cdp_detach`, `cdp_sessions`
 - CDP (remote transport): `rdp_connect`, `rdp_targets`, `rdp_attach`, `rdp_send`, `rdp_events`, `rdp_close`
 - Bug-finder recipes: `screenshot`, `capture_dom`, `intercept_once`
