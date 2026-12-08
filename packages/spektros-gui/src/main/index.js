@@ -1,7 +1,8 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, session } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import {
+import { asar, createInjector } from 'spektros'
+const {
   extractAsarToTmp,
   getFileContent,
   getFileTree,
@@ -9,8 +10,7 @@ import {
   searchFiles,
   replaceInFiles,
   repackAsar
-} from '../core/asar'
-import { createInjector } from '../core/inject'
+} = asar
 import { callHomeServer } from './server'
 import icon from '../../resources/icon.png?asset'
 

@@ -1,5 +1,5 @@
 import { BrowserWindow } from 'electron'
-import { CallHomeServer } from '../core/callhome'
+import { CallHomeServer } from 'spektros'
 
 // GUI adapter over the headless call-home server: forward each beacon to every
 // renderer window. The server itself has no Electron dependency.
