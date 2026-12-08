@@ -28,7 +28,7 @@ import {
   createScanner,
   runProbe,
   runSuite
-} from '../core/index.js'
+} from 'spektros'
 
 const config = createConfig({
   userDataPath: process.env.SPEKTROS_USER_DATA || undefined,
