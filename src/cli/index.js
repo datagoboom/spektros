@@ -4,6 +4,7 @@
 // target down. Exit code is non-zero when a probe fails, so it drops into CI.
 import { parseArgs } from 'util'
 import process from 'process'
+import { randomUUID } from 'crypto'
 
 // The core logs progress via console.log; keep that off stdout so command
 // output (and --json) stays clean and pipeable. Real output goes through out().
@@ -87,7 +88,7 @@ function printProbeReport(report) {
 async function cmdProbes() {
   const { probes } = buildRuntime()
   for (const p of probes.list()) {
-    out(`${p.id}\t[${p.severity}/${p.process}]\t${p.title}`)
+    out(`${p.id}\t[${p.severity}/${p.realm || p.process}]\t${p.title}`)
   }
   return 0
 }
@@ -142,7 +143,7 @@ async function cmdScan(positionals, values) {
       command: values.command,
       args: values.arg || [],
       env: Object.keys(env).length ? env : null,
-      uuid: values.uuid || null,
+      uuid: values.uuid || `scan-${randomUUID().slice(0, 8)}`,
       isolate: !!values.isolate,
       timeout: values.timeout ? Number(values.timeout) : 30000
     })

@@ -125,6 +125,12 @@ export function createLauncher({ maxLogLines = 300 } = {}) {
       killTree(rec, 'SIGKILL')
       await waitExit(rec, 2000)
     }
+    // Final group sweep. A wrapper leader (e.g. xvfb-run) can exit on the first
+    // signal while the real app it launched (e.g. Electron) lingers as an orphan
+    // still in the process group. The tracked child has already exited, so
+    // waitExit returned; SIGKILL the group once more to reap those stragglers.
+    // ESRCH when the group is already empty is caught by killTree.
+    killTree(rec, 'SIGKILL')
     return publicRecord(rec)
   }
 
