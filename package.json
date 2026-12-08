@@ -1,6 +1,6 @@
 {
   "name": "spektros",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Security analysis and injection tool for Electron applications",
   "main": "./out/main/index.js",
   "author": "datagoboom",
