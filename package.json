@@ -4,6 +4,7 @@
   "description": "Security analysis and injection tool for Electron applications",
   "main": "./out/main/index.js",
   "author": "datagoboom",
+  "license": "MIT",
   "homepage": "https://github.com/datagoboom/spektros",
   "bin": {
     "spektros": "./out/cli/index.mjs"
@@ -17,6 +18,11 @@
     "build:mcp": "esbuild src/mcp/server.js --bundle --platform=node --format=esm --packages=external --outfile=out/mcp/server.mjs",
     "build:cli": "esbuild src/cli/index.js --bundle --platform=node --format=esm --packages=external --banner:js=\"#!/usr/bin/env node\" --outfile=out/cli/index.mjs",
     "build:headless": "npm run build:mcp && npm run build:cli",
+    "build:lib:core": "esbuild src/core/index.js --bundle --platform=node --format=esm --packages=external --outfile=dist/index.mjs",
+    "build:lib:cli": "esbuild src/cli/index.js --bundle --platform=node --format=esm --packages=external --banner:js=\"#!/usr/bin/env node\" --outfile=dist/cli.mjs",
+    "build:lib:mcp": "esbuild src/mcp/server.js --bundle --platform=node --format=esm --packages=external --banner:js=\"#!/usr/bin/env node\" --outfile=dist/mcp.mjs",
+    "build:lib": "npm run build:lib:core && npm run build:lib:cli && npm run build:lib:mcp && node scripts/make-dist-pkg.mjs",
+    "pack:lib": "npm run build:lib && cd dist && npm pack",
     "mcp": "node out/mcp/server.mjs",
     "cli": "node out/cli/index.mjs",
     "postinstall": "electron-builder install-app-deps",

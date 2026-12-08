@@ -1,0 +1,58 @@
+name: publish
+
+# Publishes the headless library + CLI + MCP bundle to npm.
+# Trigger by pushing a version tag (vX.Y.Z) that matches package.json, or run
+# manually via the Actions tab (with dry_run to build and pack without publishing).
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and pack only, do not publish'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write # required for npm provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      # --ignore-scripts skips the electron-builder postinstall (GUI only); the
+      # library build needs esbuild, which is installed from the lockfile.
+      - run: npm ci --ignore-scripts
+
+      - name: Verify tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          PKG=$(node -p "require('./package.json').version")
+          TAG=${GITHUB_REF_NAME#v}
+          echo "package.json=$PKG tag=$TAG"
+          if [ "$PKG" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match package.json version $PKG"
+            exit 1
+          fi
+
+      - run: npm run build:lib
+
+      - name: Pack (inspect contents)
+        run: npm pack --dry-run ./dist
+
+      # Publishes ./dist (the curated library manifest), not the app package.
+      # If provenance ever blocks a publish, drop the --provenance flag.
+      - name: Publish to npm
+        if: ${{ !inputs.dry_run }}
+        run: npm publish ./dist --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPMJS_KEY }}
